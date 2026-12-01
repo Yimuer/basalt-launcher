@@ -112,6 +112,15 @@ powershell -NoProfile -STA -ExecutionPolicy Bypass -File .\launcher.ps1 -Root "D
 - 只面向 Windows，且按 Basalt 的目录布局（`start.cmd` / `stop.cmd` / `bin\config.cmd` / `logs\serve.pid`）工作
 - 检测「服务进程存活」时会校验 PID 对应进程名为 `basalt.exe`（防止 PID 复用误判）
 
+## 提交:两个远端一起推
+
+这个仓库在 GitHub(`origin`,本机走 `ssh.github.com:443`)和 Gitee(`gitee`)各有一份镜像,改动要同时推两边:
+
+1. WinUI 3 的真源码在开发目录 `~\dev\basalt-launcher3`(不是 git 仓库),先跑仓库根目录的 `import-winui3.cmd` 把它复制进 `winui3/`(排除 `bin obj artifacts .vs`);
+2. 再跑 `sync.cmd "这次改了什么"` = `add -A` → `commit` → 推 `origin` → 推 `gitee`。
+
+WPF 回退版 `launcher.ps1` 就直接在本目录改,只需要第 2 步。
+
 ## 协议
 
 [GPL-3.0](LICENSE)
