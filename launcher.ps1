@@ -75,6 +75,13 @@ function Read-BasaltConfig {
             $map[$matches[1].ToUpperInvariant()] = $matches[2]
         }
     }
+    # The launcher's model dropdown writes bin\model-select.txt; it overrides the
+    # default MODEL_SELECT in config.cmd before the per-model profile is expanded.
+    $selFile = Join-Path (Split-Path -Parent $Path) 'model-select.txt'
+    if (Test-Path -LiteralPath $selFile) {
+        $sel = ([System.IO.File]::ReadAllText($selFile)).Trim()
+        if ($sel) { $map['MODEL_SELECT'] = $sel }
+    }
     # config.cmd 里大量使用 %BASALT_ROOT%\... 这种 cmd 变量引用，这里展开成绝对路径
     $expander = {
         param($text, $vars)
@@ -87,6 +94,32 @@ function Read-BasaltConfig {
             return $m.Value
         })
     }
+    for ($pass = 0; $pass -lt 4; $pass++) {
+        $changed = $false
+        foreach ($key in @($map.Keys)) {
+            $value = [string]$map[$key]
+            if ($value -match '%[A-Za-z_][A-Za-z0-9_]*%') {
+                $expanded = & $expander $value $map
+                if ($expanded -ne $value) { $map[$key] = $expanded; $changed = $true }
+            }
+        }
+        if (-not $changed) { break }
+    }
+    # config.cmd calls bin\models\<selection>.cmd; merge that profile's set lines.
+    foreach ($line in [System.IO.File]::ReadAllLines($Path, $enc)) {
+        if ($line -match '^\s*call\s+"?([^"]+)"?\s*$') {
+            $target = & $expander $matches[1] $map
+            if (Test-Path -LiteralPath $target) {
+                $sub = Read-BasaltConfig -Path $target
+                foreach ($k in @($sub.Keys)) {
+                    # 子档自己的 BASALT_ROOT 是按 ...\bin\models\ 反推的，别覆盖外层正确值
+                    if ($k -eq 'BASALT_ROOT' -and $map.ContainsKey('BASALT_ROOT')) { continue }
+                    $map[$k] = $sub[$k]
+                }
+            }
+        }
+    }
+    # 合并进来的 MODEL/CONFIG 还带 %BASALT_ROOT%，再展开一遍
     for ($pass = 0; $pass -lt 4; $pass++) {
         $changed = $false
         foreach ($key in @($map.Keys)) {
@@ -589,13 +622,35 @@ function Get-MetricsSnapshot {
     if ($m.history -and $m.history.tok_s) { $hist = @($m.history.tok_s) }
     $tok = $null
     if ($m.live -and ($null -ne $m.live.tok_s)) { $tok = $m.live.tok_s }
-    if (($state -ne 'generating') -and $hist.Count -gt 0) { $tok = $hist[-1] }   # 空闲时给上一段的收尾速度
+    if (($state -ne 'generating') -and $hist.Count -gt 0) {
+        # 空闲时给上一段的收尾速度；跳过采样器写入的 0
+        $nz = @($hist | Where-Object { [double]$_ -gt 0 })
+        if ($nz.Count -gt 0) { $tok = $nz[-1] }
+    }
+    # prefill 速率：生成中取 live 均值，空闲取历史里最后一个非零，再兜底 best.prefill
+    $pre = $null
+    if ($m.live -and ($null -ne $m.live.prefill_tok_s_mean)) { $pre = $m.live.prefill_tok_s_mean }
+    if (($null -eq $pre) -and $m.history -and $m.history.prefill_tok_s_mean) {
+        $nzp = @(@($m.history.prefill_tok_s_mean) | Where-Object { [double]$_ -gt 0 })
+        if ($nzp.Count -gt 0) { $pre = $nzp[-1] }
+    }
+    if (($null -eq $pre) -and $m.best -and $m.best.prefill) { $pre = $m.best.prefill.tok_s }
     $util = $null; $temp = $null; $memUsed = $null; $memTotal = $null
     if ($gpu) {
         $util = $gpu.util
         $temp = $gpu.temp
         $memUsed = To-Gib $gpu.mem_used
         $memTotal = To-Gib $gpu.mem_total
+        # Integrated Blackwell (RTX Spark N1X) reports mem_used=0 through NVML;
+        # fall back to the engine's own VRAM breakdown when that happens.
+        if (($null -eq $memUsed -or [double]$memUsed -lt 0.1) -and $gpu.vram_parts) {
+            $parts = 0.0
+            foreach ($k in @('experts', 'kv', 'other')) {
+                $v = $gpu.vram_parts.$k
+                if ($null -ne $v) { $parts += [double]$v }
+            }
+            if ($parts -gt 0) { $memUsed = To-Gib $parts }
+        }
     }
     $ramUsed = $null; $ramTotal = $null
     if ($m.hardware) {
@@ -605,6 +660,7 @@ function Get-MetricsSnapshot {
     return [pscustomobject]@{
         State    = $state
         TokS     = $tok
+        Prefill  = $pre
         Util     = $util
         Temp     = $temp
         MemUsed  = $memUsed
@@ -643,7 +699,8 @@ function Format-MetricsLine {
     if (-not $M) { return '' }
     $parts = New-Object System.Collections.ArrayList
     [void]$parts.Add((Get-LiveLabel $M.State))
-    if ($null -ne $M.TokS) { [void]$parts.Add(('{0:0.0} tok/s' -f [double]$M.TokS)) }
+    if ($null -ne $M.TokS) { [void]$parts.Add(('解码 {0:0.0} tok/s' -f [double]$M.TokS)) }
+    if ($null -ne $M.Prefill) { [void]$parts.Add(('prefill {0:0.0} tok/s' -f [double]$M.Prefill)) }
     if ($null -ne $M.Util) { [void]$parts.Add(('GPU {0}%' -f [int]$M.Util)) }
     if ($null -ne $M.Temp) { [void]$parts.Add(('{0}°C' -f [int]$M.Temp)) }
     if ($null -ne $M.MemUsed -and $null -ne $M.MemTotal -and $M.MemTotal -gt 0) {
@@ -786,11 +843,26 @@ function Show-MonitorPanel {
     return $true
 }
 
+function Test-PanelInFront {
+    # 面板中心点下面是不是它自己：被别的窗口盖住时，点击应该把它抬起来，而不是藏起来。
+    param([IntPtr]$Hwnd)
+    try {
+        $r = New-Object BasaltLauncherNative+RECT
+        if (-not [BasaltLauncherNative]::GetWindowRect($Hwnd, [ref]$r)) { return $false }
+        $pt = New-Object BasaltLauncherNative+POINT
+        $pt.X = [int](($r.Left + $r.Right) / 2)
+        $pt.Y = [int](($r.Top + $r.Bottom) / 2)
+        return ([BasaltLauncherNative]::WindowFromPoint($pt) -eq $Hwnd)
+    } catch { return $false }
+}
+
 function Toggle-MonitorPanel {
     $h = Find-PanelWindow
     if (($h -ne [IntPtr]::Zero) -and [BasaltLauncherNative]::IsWindowVisible($h)) {
-        [void][BasaltLauncherNative]::ShowWindow($h, 0)      # SW_HIDE
-        return
+        if (Test-PanelInFront $h) {
+            [void][BasaltLauncherNative]::ShowWindow($h, 0)      # SW_HIDE
+            return
+        }
     }
     [void](Show-MonitorPanel)
 }
@@ -888,6 +960,7 @@ $script:StopProc  = $null
 $script:StartAt   = $null
 $script:LastError = ''
 $script:State     = 'stopped'
+$script:PendingStart = $false
 $script:PrevState = ''      # 上一轮的状态，用来看「服务自己掉了」这种非用户发起的变化
 $script:Snap      = $null
 $script:Tick      = 0
@@ -1045,6 +1118,10 @@ function Update-Ui {
     }
     $script:PrevState = $script:State
     $script:State = $state
+    if ($script:PendingStart -and $state -eq 'stopped') {
+        $script:PendingStart = $false
+        Start-BasaltService
+    }
 
     Set-StatusAppearance $state
 
@@ -1284,6 +1361,14 @@ public static class BasaltLauncherNative {
     public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")]
     public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X, Y; }
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")]
+    public static extern IntPtr WindowFromPoint(POINT pt);
     [DllImport("user32.dll")]
     public static extern int GetSystemMetrics(int nIndex);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -1381,7 +1466,7 @@ Add-Type -AssemblyName WindowsBase
 $xamlText = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Basalt 启动器" Width="496" Height="636"
+        Title="Basalt 启动器" Width="496" SizeToContent="Height"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ResizeMode="NoResize" WindowStartupLocation="CenterScreen"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
@@ -1676,6 +1761,8 @@ $xamlText = @'
 
         <!-- 页面内容 -->
         <Grid Grid.Row="1" Margin="24,4,24,18">
+          <!-- 行高一排 Auto + 尺寸自适应窗口（SizeToContent）：页脚永远在窗内。
+               星号行给 MinHeight 兜底：跑起来后 TxtMetrics 会多出一行，别让页脚紧贴按钮行。 -->
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -1684,7 +1771,7 @@ $xamlText = @'
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
+            <RowDefinition Height="*" MinHeight="14"/>
             <RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
 
@@ -1698,6 +1785,7 @@ $xamlText = @'
                   BorderThickness="1" CornerRadius="6" Padding="16,12" Margin="0,16,0,0">
             <Grid>
               <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -1728,6 +1816,13 @@ $xamlText = @'
                          TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
               <TextBlock x:Name="TxtHint" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Text="—"
                          FontSize="12" Foreground="{DynamicResource TextTertiaryBrush}" Margin="10,2,0,0" TextWrapping="Wrap"/>
+              <StackPanel Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="10,7,0,0">
+                <TextBlock Text="加载模型" FontSize="12" Foreground="{DynamicResource TextTertiaryBrush}" VerticalAlignment="Center"/>
+                <ComboBox x:Name="CmbModel" Width="270" Margin="10,0,0,0" FontSize="12">
+                  <ComboBoxItem Tag="qwen4" Content="Qwen4-35B-A3B (1M)"/>
+                  <ComboBoxItem Tag="flash-next" Content="Qwen3.8-Flash-Next (262k)"/>
+                </ComboBox>
+              </StackPanel>
             </Grid>
           </Border>
 
@@ -1910,7 +2005,7 @@ $script:Window = [System.Windows.Markup.XamlReader]::Parse($xamlText)
 
 $ui = @{}
 foreach ($name in @('RootCard', 'StatusCard', 'StatusIcon', 'StatusIconRotate', 'TxtState', 'TxtUptime',
-                    'TxtMeta', 'TxtMetrics', 'TxtHint', 'TxtSubtitle', 'BtnStart', 'BtnStop', 'BtnOpen', 'BtnLog',
+                    'TxtMeta', 'TxtMetrics', 'TxtHint', 'TxtSubtitle', 'CmbModel', 'BtnStart', 'BtnStop', 'BtnOpen', 'BtnLog',
                     'BtnPanel', 'BtnCfg', 'ToggleAuto', 'TxtAutoState', 'AutoBadge', 'SettingsCard',
                     'ToggleLauncher', 'TxtLauncherState', 'LauncherBadge',
                     'SegThemeDark', 'SegThemeLight', 'SegThemeSystem',
@@ -1919,6 +2014,41 @@ foreach ($name in @('RootCard', 'StatusCard', 'StatusIcon', 'StatusIconRotate', 
     $ui[$name] = $script:Window.FindName($name)
 }
 $script:Ui = $ui
+
+# ------------------------------------------------------------ 模型选择 --
+$script:SupportedModels = @('qwen4', 'flash-next')
+$script:SelectedModel = 'qwen4'
+$selFile = Join-Path $script:Root 'bin\model-select.txt'
+if (Test-Path -LiteralPath $selFile) {
+    $sel = ([System.IO.File]::ReadAllText($selFile)).Trim()
+    if ($script:SupportedModels -contains $sel) { $script:SelectedModel = $sel }
+}
+$script:SuppressModelChange = $true
+foreach ($item in @($ui.CmbModel.Items)) {
+    if ([string]$item.Tag -eq $script:SelectedModel) { $ui.CmbModel.SelectedItem = $item; break }
+}
+$script:SuppressModelChange = $false
+$ui.CmbModel.Add_SelectionChanged({
+    if ($script:SuppressModelChange) { return }
+    $item = $ui.CmbModel.SelectedItem
+    if (-not $item) { return }
+    $sel = [string]$item.Tag
+    if (-not $sel) { return }
+    $script:SelectedModel = $sel
+    Set-Content -LiteralPath (Join-Path $script:Root 'bin\model-select.txt') -Value $sel -Encoding ascii -NoNewline
+    $script:Cfg = Read-BasaltConfig -Path $script:ConfigCmd
+    $script:ModelName = Get-Cfg 'MODEL_NAME' 'qwen4-35b-a3b'
+    $ui.TxtSubtitle.Text = "Basalt 引擎 · 模型 $($script:ModelName) · OpenAI 兼容接口"
+    Write-Log "model selection -> $sel ($($script:ModelName))"
+    if ($script:State -eq 'running' -or $script:State -eq 'loading' -or $script:State -eq 'starting') {
+        $script:PendingStart = $true
+        Stop-BasaltService
+        Show-Toast "已切换到 $($script:ModelName)，正在重启服务…" 'info'
+    } else {
+        Show-Toast "已选择 $($script:ModelName)，点击启动服务生效" 'info'
+    }
+    Update-Ui
+})
 
 # ------------------------------------------------------------ Fluent 强调色 --
 function Get-SystemAccentColor {
@@ -2140,9 +2270,19 @@ function Get-TrayColorHex {
     }
 }
 
+function Format-PrefillK {
+    # 16px 图标塞不下 1837：千以上折成 k，保留一位小数
+    param($V)
+    if ($null -eq $V) { return $null }
+    $d = [double]$V
+    if ($d -ge 1000) { return ('{0:0.#}k' -f ($d / 1000)) }
+    return ([int][Math]::Round($d)).ToString()
+}
+
 function New-StateTrayIcon {
-    param([string]$Hex)
-    # 圆角卡片 + 三根柱子，形状抄 tray.py 的 mark_icon；颜色就是状态。
+    param([string]$Hex, [string]$NumText = $null)
+    # 圆角卡片 + 状态色；有读数就整幅只画一个数字（哪个阶段显示哪个：
+    # reading=prefill 的 k 值、generating/空闲=decode 整数值），没读数退回三根柱子。颜色就是状态。
     # SystemParameters 给的是 DIP，按窗口 DPI 放大后再画，不然高缩放机器上会糊。
     $scale = 1.0
     try {
@@ -2168,14 +2308,38 @@ function New-StateTrayIcon {
         $g.FillPath($bg, $path)
         $g.DrawPath($pen, $path)
         $brush = New-Object System.Drawing.SolidBrush($col)
-        $barW = [Math]::Max(2.0, ($w / 9.0))
-        $base = $h - 2 * $pad - 2
-        $k = 0
-        foreach ($frac in @(0.42, 0.72, 1.0)) {
-            $x0 = $pad + 3 + ($k * ($barW + 3))
-            $top = $base - [int][Math]::Round((($h - 4 * $pad - 8) * $frac))
-            $g.FillRectangle($brush, [single]$x0, [single]$top, [single]$barW, [single]($base - $top))
-            $k++
+        if ($NumText) {
+            # 单个数字占满卡片；宽或高超框就半像素一档往下收（3 位数 / "18.4k" 会自动缩）
+            $fmt = ([System.Windows.Forms.TextFormatFlags]::HorizontalCenter -bor
+                    [System.Windows.Forms.TextFormatFlags]::VerticalCenter -bor
+                    [System.Windows.Forms.TextFormatFlags]::NoPadding)
+            $cardCol = [System.Drawing.Color]::FromArgb(255, 22, 26, 32)
+            $rect = New-Object System.Drawing.Rectangle([int]$pad, [int]$pad, [int]($w - 2 * $pad), [int]($h - 2 * $pad))
+            $fSize = [Math]::Max(7.0, $h * 0.62)
+            $font = $null
+            try {
+                while ($true) {
+                    if ($font) { $font.Dispose(); $font = $null }
+                    $font = New-Object System.Drawing.Font('Segoe UI', [single]$fSize,
+                                    [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+                    $ms = $g.MeasureString([string]$NumText, $font)
+                    if ((($ms.Width -le ($w - 2 * $pad - 2)) -and ($ms.Height -le ($h - 2 * $pad - 2))) -or ($fSize -le 6.0)) { break }
+                    $fSize -= 0.5
+                }
+                [System.Windows.Forms.TextRenderer]::DrawText($g, [string]$NumText, $font, $rect, $col, $cardCol, $fmt)
+            } finally {
+                if ($font) { $font.Dispose() }
+            }
+        } else {
+            $barW = [Math]::Max(2.0, ($w / 9.0))
+            $base = $h - 2 * $pad - 2
+            $k = 0
+            foreach ($frac in @(0.42, 0.72, 1.0)) {
+                $x0 = $pad + 3 + ($k * ($barW + 3))
+                $top = $base - [int][Math]::Round((($h - 4 * $pad - 8) * $frac))
+                $g.FillRectangle($brush, [single]$x0, [single]$top, [single]$barW, [single]($base - $top))
+                $k++
+            }
         }
         $path.Dispose(); $bg.Dispose(); $pen.Dispose(); $brush.Dispose()
     } finally {
@@ -2190,13 +2354,28 @@ function New-StateTrayIcon {
 function Update-TrayIconColor {
     if (-not $script:Tray) { return }
     $hex = Get-TrayColorHex
-    if ($hex -eq $script:TrayColor) { return }
+    # 图标只画一个数字，跟阶段走：reading（吃 prompt/prefill）→ prefill 的 k 值；
+    # generating / 空闲 → decode 整数值。没读数退回三柱。
+    $numT = $null
+    $m = $script:Metrics
+    if (($script:State -eq 'running') -and $m) {
+        if (($script:LiveState -eq 'reading') -and ($null -ne $m.Prefill)) {
+            $numT = Format-PrefillK $m.Prefill
+        } elseif ($null -ne $m.TokS) {
+            $numT = ([int][Math]::Round([double]$m.TokS)).ToString()
+        } elseif ($null -ne $m.Prefill) {
+            $numT = Format-PrefillK $m.Prefill
+        }
+    }
+    $key = ($hex + '|' + $numT)
+    if ($key -eq $script:TrayIconKey) { return }
     $oldIcon = $script:Tray.Icon
     $oldHico = $script:TrayHico
     $icon = $null
     try {
-        $icon = New-StateTrayIcon $hex
+        $icon = New-StateTrayIcon $hex $numT
         $script:TrayColor = $hex
+        $script:TrayIconKey = $key
         $script:Tray.Icon = $icon
     } catch {
         Write-Log "tray icon color failed: $($_.Exception.Message)"
@@ -2314,7 +2493,11 @@ function Get-TrayTip {
     $m = $script:Metrics
     if ($m) {
         [void]$parts.Add((Get-LiveLabel $m.State))
-        if ($null -ne $m.TokS) { [void]$parts.Add(('{0:0.0} tok/s' -f [double]$m.TokS)) }
+        # D=decode、P=prefill（tok/s）：两个速率合成一段，省托盘 63 字符的预算
+        $rate = @()
+        if ($null -ne $m.TokS) { $rate += ('D{0:0.0}' -f [double]$m.TokS) }
+        if ($null -ne $m.Prefill) { $rate += ('P{0:0.0}' -f [double]$m.Prefill) }
+        if ($rate.Count) { [void]$parts.Add((($rate -join ' ') + ' tok/s')) }
         if ($null -ne $m.Util) { [void]$parts.Add(('GPU {0}%' -f [int]$m.Util)) }
         # 63 字上限从尾部往上丢：温度先丢，显存留下（这台机器最该盯的就是它）
         if ($null -ne $m.MemUsed -and $null -ne $m.MemTotal -and $m.MemTotal -gt 0) {
