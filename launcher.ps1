@@ -821,7 +821,7 @@ function Show-MonitorPanel {
         if ($h -eq [IntPtr]::Zero) { return $true }
     }
     if (-not [BasaltLauncherNative]::IsWindowVisible($h)) {
-        [void][BasaltLauncherNative]::ShowWindow($h, 4)      # SW_SHOWNOACTIVATE：露出来但不抢焦点
+        [void][BasaltLauncherNative]::ShowWindow($h, 5)      # SW_SHOW：露出来并拿焦点（面板失焦自动隐藏靠这个）
     }
     # 「总在最前」是面板自己的偏好，存在 tray\panel.pos，照它的勾选放回层级
     $topmost = $true
@@ -839,6 +839,8 @@ function Show-MonitorPanel {
         $after = [IntPtr](-2)                                 # HWND_NOTOPMOST：落到非置顶带的最前面
         if ($topmost) { $after = [IntPtr](-1) }               # 面板勾了「总在最前」就留在置顶带
         [void][BasaltLauncherNative]::SetWindowPos($h, $after, 0, 0, 0, 0, 0x13)         # NOMOVE|NOSIZE|NOACTIVATE
+        # 点托盘图标开面板时把焦点也给它：面板「失焦自动隐藏」以持有焦点为前提。
+        [void][BasaltLauncherNative]::SetForegroundWindow($h)
     } catch { }
     return $true
 }

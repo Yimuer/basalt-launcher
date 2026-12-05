@@ -5,6 +5,8 @@ rem Keep this file ASCII-only: cmd.exe decodes .cmd with the active code page (G
 rem Usage:   sync.cmd "what changed"
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
+rem Portable git fallback: this box keeps git under basalt\tools, not on PATH.
+where git >nul 2>nul || set "PATH=C:\Program Files\basalt\tools\git\cmd;%PATH%"
 if "%~1"=="" (set "MSG=sync from workstation") else (set "MSG=%~1")
 echo == git add / commit
 git add -A
