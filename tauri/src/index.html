@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-material="mica">
+<head>
+<meta charset="utf-8">
+<title>Basalt 启动器</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="root">
+  <!-- 标题栏（可拖拽） -->
+  <div id="titlebar" data-tauri-drag-region>
+    <div class="tb-left">
+      <span class="glyph tb-glyph">&#xE7E8;</span>
+      <span class="tb-title">Basalt 启动器</span>
+    </div>
+    <div class="tb-btns">
+      <button id="btnMin" class="capbtn" title="最小化"><span class="glyph capico">&#xE921;</span></button>
+      <button id="btnClose" class="capbtn close" title="收进托盘（服务继续运行）"><span class="glyph capico">&#xE8BB;</span></button>
+    </div>
+  </div>
+
+  <div id="content">
+    <div class="h1">本地 AI 推理服务</div>
+    <div id="txtSubtitle" class="subtitle">—</div>
+
+    <!-- 状态卡 -->
+    <div class="card" id="statusCard">
+      <div class="st-row">
+        <span id="statusIcon" class="glyph st-icon">&#xE7E8;</span>
+        <span id="txtState" class="st-state">正在检查…</span>
+        <span id="txtUptime" class="st-uptime"></span>
+      </div>
+      <div id="txtMeta" class="st-meta">—</div>
+      <div id="txtMetrics" class="st-metrics" hidden></div>
+      <div id="txtHint" class="st-hint">—</div>
+      <div class="st-model">
+        <span class="model-label">加载模型</span>
+        <select id="cmbModel">
+          <option value="qwen4">Qwen4-35B-A3B (1M)</option>
+          <option value="flash-next">Qwen3.8-Flash-Next (262k)</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- 主按钮 -->
+    <div class="btn-row">
+      <button id="btnStart" class="accentbtn"><span class="glyph">&#xE768;</span><span>启动服务</span></button>
+      <button id="btnStop" class="secbtn"><span class="glyph">&#xE71A;</span><span>停止服务</span></button>
+    </div>
+
+    <!-- 设置卡：两条开机自启 -->
+    <div class="card tight">
+      <div class="row2">
+        <div class="row-info">
+          <div class="row-title">
+            <span class="glyph row-glyph">&#xE7E8;</span>
+            <span>服务开机自启动</span>
+            <span class="badge" id="autoBadge"><span id="txtAutoState">已关闭</span></span>
+          </div>
+          <div class="row-desc">登录 Windows 后静默加载服务，无需手动启动</div>
+        </div>
+        <label class="switch"><input type="checkbox" id="toggleAuto"><span class="slider"></span></label>
+      </div>
+      <div class="hr"></div>
+      <div class="row2">
+        <div class="row-info">
+          <div class="row-title">
+            <span class="glyph row-glyph">&#xE7ED;</span>
+            <span>启动器开机自启</span>
+            <span class="badge" id="launcherBadge"><span id="txtLauncherState">已关闭</span></span>
+          </div>
+          <div class="row-desc">登录后启动器收在右下角托盘（不弹窗、不加载模型）</div>
+        </div>
+        <label class="switch"><input type="checkbox" id="toggleLauncher"><span class="slider"></span></label>
+      </div>
+    </div>
+
+    <!-- 外观卡 -->
+    <div class="card tight">
+      <div class="row2">
+        <div class="row-info">
+          <div class="row-title plain">主题</div>
+          <div class="row-desc">深色 / 浅色，或实时跟随 Windows</div>
+        </div>
+        <div class="segs">
+          <button class="seg" id="segThemeDark">深色</button>
+          <button class="seg" id="segThemeLight">浅色</button>
+          <button class="seg" id="segThemeSystem">跟随系统</button>
+        </div>
+      </div>
+      <div class="hr"></div>
+      <div class="row2">
+        <div class="row-info">
+          <div class="row-title plain">背景材质</div>
+          <div class="row-desc" id="matHint">系统 Mica（Win11 真材质）</div>
+        </div>
+        <div class="segs">
+          <button class="seg" id="segMatOpaque">实色</button>
+          <button class="seg" id="segMatMica">Mica</button>
+          <button class="seg" id="segMatAcrylic">亚克力</button>
+          <button class="seg" id="segMatWallpaper">壁纸取色</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 次要操作 -->
+    <div class="links">
+      <button id="btnOpen" class="linkbtn"><span class="glyph">&#xE774;</span><span>打开网页</span></button>
+      <button id="btnLog" class="linkbtn"><span class="glyph">&#xE8A5;</span><span>引擎日志</span></button>
+      <button id="btnPanel" class="linkbtn" title="显示 / 隐藏右下角的 Basalt 监控面板（没开就顺手拉起来）"><span class="glyph">&#xE7E8;</span><span>监控面板</span></button>
+      <button id="btnCfg" class="linkbtn"><span class="glyph">&#xE713;</span><span>参数配置</span></button>
+    </div>
+
+    <!-- 页脚 -->
+    <div class="footer">
+      <span id="txtCloseHint">点 ✕ 收进系统托盘，服务继续运行；托盘右键「退出」才关程序</span>
+      <span id="txtFooter">Basalt · Launcher Tauri 2.0</span>
+    </div>
+  </div>
+</div>
+<img id="wallpaperBg" alt="" hidden>
+<script src="main.js"></script>
+</body>
+</html>

@@ -1,0 +1,198 @@
+/* Basalt 启动器（Tauri 版）— 色板对齐 WPF launcher.ps1 的 ThemePalettes；
+   材质：m-opaque 渐变实色 / m-mica、m-acrylic 系统材质（body 透明）/ m-wallpaper 壁纸糊图。 */
+* { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+html, body { width: 100%; min-height: 100%; overflow: hidden; }
+body {
+  font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  font-size: 14px;
+  color: var(--text1);
+  background: transparent;
+}
+.glyph { font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-style: normal; }
+
+/* ---------- 调色板（WPF ThemePalettes 原样搬运） ---------- */
+html[data-theme="dark"] {
+  --text1:#FFFFFF; --text2:#C8C8C8; --text3:#9A9A9A; --muted:#7A7A7A; --disabled:#5C5C5C;
+  --card:#2B2B2B; --border:rgba(255,255,255,.08); --hairline:rgba(255,255,255,.06);
+  --subtle:rgba(255,255,255,.06); --subtle-hover:rgba(255,255,255,.09); --subtle-dis:rgba(255,255,255,.03);
+  --hover:rgba(255,255,255,.08); --pressed:rgba(255,255,255,.04);
+  --sw-off-border:#8A8A8A; --sw-off-knob:#9A9A9A; --sw-off-border-h:#C8C8C8; --sw-off-knob-h:#C8C8C8;
+  --ok:#6CCB5F; --ok-bg:rgba(108,203,95,.12);
+  --warn:#FF99A4; --warn-bg:rgba(255,153,164,.15);
+  --alert:#FFC8A4; --alert-bg:rgba(255,200,164,.15);
+  --off-text:#9A9A9A; --off-bg:rgba(255,255,255,.08);
+  --close-hover:#C42B1C; --close-press:#B02A1C;
+  --root-top:#212121; --root-bottom:#1E1E1E;
+  --sel-bg:#3B3B3B;
+}
+html[data-theme="light"] {
+  --text1:#1B1B1B; --text2:#444444; --text3:#5E5E5E; --muted:#7A7A7A; --disabled:#A8A8A8;
+  --card:#FFFFFF; --border:rgba(0,0,0,.10); --hairline:rgba(0,0,0,.06);
+  --subtle:rgba(0,0,0,.05); --subtle-hover:rgba(0,0,0,.09); --subtle-dis:rgba(0,0,0,.03);
+  --hover:rgba(0,0,0,.07); --pressed:rgba(0,0,0,.05);
+  --sw-off-border:#868686; --sw-off-knob:#5D5D5D; --sw-off-border-h:#1B1B1B; --sw-off-knob-h:#1B1B1B;
+  --ok:#0E7A38; --ok-bg:rgba(14,122,56,.12);
+  --warn:#C42B1C; --warn-bg:rgba(196,43,28,.14);
+  --alert:#9A4A00; --alert-bg:rgba(154,74,0,.14);
+  --off-text:#5E5E5E; --off-bg:rgba(0,0,0,.08);
+  --close-hover:#C42B1C; --close-press:#B02A1C;
+  --root-top:#F7F7F7; --root-bottom:#EFEFEF;
+  --sel-bg:#E5E5E5;
+}
+/* --accent/--accent-h/--accent-p/--on-accent/--accent-text 由 JS 按系统强调色注入 */
+
+/* ---------- 材质 ---------- */
+html[data-material="opaque"] #root {
+  background: linear-gradient(180deg, var(--root-top), var(--root-bottom));
+}
+html[data-material="mica"] body, html[data-material="acrylic"] body { background: transparent; }
+html[data-material="mica"] #root, html[data-material="acrylic"] #root { background: transparent; }
+html[data-theme="dark"][data-material="mica"] { --card:rgba(43,43,43,.62); }
+html[data-theme="light"][data-material="mica"] { --card:rgba(255,255,255,.62); }
+html[data-theme="dark"][data-material="acrylic"] { --card:rgba(43,43,43,.5); }
+html[data-theme="light"][data-material="acrylic"] { --card:rgba(255,255,255,.5); }
+html[data-material="wallpaper"] body { background: #202020; }
+html[data-theme="light"][data-material="wallpaper"] body { background: #EFEFEF; }
+html[data-theme="dark"][data-material="wallpaper"] { --card:rgba(43,43,43,.66); }
+html[data-theme="light"][data-material="wallpaper"] { --card:rgba(255,255,255,.72); }
+html[data-material="wallpaper"] #root { background: transparent; }
+#wallpaperBg {
+  position: fixed; inset: -40px; width: calc(100% + 80px); height: calc(100% + 80px);
+  object-fit: cover; z-index: -2; filter: blur(26px) saturate(1.2);
+}
+#wallpaperTint { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+html[data-theme="dark"] #wallpaperTint { background: linear-gradient(rgba(33,33,33,.82), rgba(30,30,30,.85)); }
+html[data-theme="light"] #wallpaperTint { background: linear-gradient(rgba(247,247,247,.86), rgba(239,239,239,.89)); }
+#wallpaperTint::before {
+  content:""; position:absolute; inset:0;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+/* ---------- 布局 ---------- */
+#root {
+  width: 100%; min-height: 100vh; display: flex; flex-direction: column;
+  border: 1px solid var(--border);
+}
+#titlebar {
+  height: 40px; flex: none; display: flex; align-items: center;
+  justify-content: space-between; padding-left: 16px;
+}
+.tb-left { display: flex; align-items: center; gap: 9px; }
+.tb-glyph { font-size: 15px; color: var(--accent); }
+.tb-title { font-size: 12px; color: var(--text2); }
+.tb-btns { display: flex; align-items: center; padding: 5px 5px 0 0; }
+.capbtn {
+  width: 42px; height: 30px; border: none; background: transparent;
+  color: var(--text2); border-radius: 4px; cursor: pointer;
+}
+.capbtn:hover { background: var(--hover); color: var(--text1); }
+.capbtn:active { background: var(--pressed); }
+.capbtn.close:hover { background: var(--close-hover); color: #FFF; }
+.capbtn.close:active { background: var(--close-press); }
+.capico { font-size: 10px; }
+#content {
+  /* flex:none：按子项自然高度撑开（SizeToContent 的测量基准）；
+     子项 flex:none 禁掉 shrink，scrollHeight 才不会被窗口当前高度骗平 */
+  flex: none; padding: 4px 24px 18px; display: flex; flex-direction: column;
+}
+#content > * { flex: none; }
+.h1 { font-size: 20px; font-weight: 600; font-family: "Segoe UI Variable Display","Microsoft YaHei UI",sans-serif; }
+.subtitle { font-size: 12px; color: var(--text3); margin-top: 2px; }
+
+.card {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 6px; padding: 12px 16px; margin-top: 16px;
+}
+.card.tight { padding: 10px 16px; margin-top: 12px; }
+
+.st-row { display: flex; align-items: center; }
+.st-icon { font-size: 16px; color: var(--text3); }
+.st-icon.spin { animation: spin 1.4s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.st-state { font-size: 14px; font-weight: 600; margin-left: 10px; flex: 1; }
+.st-uptime { font-size: 12px; color: var(--text3); }
+.st-meta { font-size: 12px; color: var(--text2); margin: 4px 0 0 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-metrics { font-size: 12px; color: var(--accent-text); margin: 4px 0 0 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-hint { font-size: 12px; color: var(--text3); margin: 2px 0 0 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-model { display: flex; align-items: center; margin: 7px 0 0 26px; }
+.model-label { font-size: 12px; color: var(--text3); }
+#cmbModel {
+  margin-left: 10px; flex: 1; height: 26px; font-size: 12px; font-family: inherit;
+  color: var(--text1); background: var(--subtle); border: 1px solid var(--border);
+  border-radius: 4px; padding: 0 8px; outline: none; cursor: pointer;
+}
+#cmbModel:hover { background: var(--subtle-hover); }
+#cmbModel option { background: var(--sel-bg); color: var(--text1); }
+
+.btn-row { display: flex; gap: 8px; margin-top: 16px; }
+.accentbtn, .secbtn {
+  flex: 1; height: 34px; border-radius: 4px; font-size: 14px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  font-family: inherit;
+}
+.accentbtn { background: var(--accent); color: var(--on-accent); border: none; }
+.accentbtn:hover { background: var(--accent-h); }
+.accentbtn:active { background: var(--accent-p); }
+.accentbtn:disabled { background: var(--subtle); color: var(--disabled); cursor: default; }
+.secbtn { background: var(--subtle); color: var(--text1); border: 1px solid var(--border); }
+.secbtn:hover { background: var(--subtle-hover); }
+.secbtn:active { background: var(--pressed); }
+.secbtn:disabled { background: var(--subtle-dis); color: var(--disabled); cursor: default; }
+
+.row2 { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.row-title { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.row-title.plain { font-size: 14px; }
+.row-glyph { font-size: 15px; color: var(--text2); }
+.row-desc { font-size: 12px; color: var(--text3); margin: 3px 0 0 25px; }
+.row-title.plain + .row-desc { margin-left: 0; }
+.hr { height: 1px; background: var(--hairline); margin: 9px 0; }
+.badge {
+  font-size: 11px; padding: 1px 6px 2px; border-radius: 4px;
+  background: var(--off-bg); color: var(--off-text);
+}
+.badge.on { background: var(--ok-bg); color: var(--ok); }
+.badge.missing { background: var(--warn-bg); color: var(--warn); }
+.badge.noflag { background: var(--alert-bg); color: var(--alert); }
+
+/* Fluent 开关（40×20，同 WPF Switch 样式） */
+.switch { position: relative; width: 40px; height: 20px; flex: none; cursor: pointer; }
+.switch input { display: none; }
+.slider {
+  position: absolute; inset: 0; border-radius: 10px;
+  border: 1px solid var(--sw-off-border); background: transparent;
+  transition: background .12s, border-color .12s;
+}
+.slider::before {
+  content: ""; position: absolute; width: 12px; height: 12px; border-radius: 50%;
+  left: 3px; top: 3px; background: var(--sw-off-knob); transition: left .12s, background .12s;
+}
+.switch:hover .slider { border-color: var(--sw-off-border-h); }
+.switch:hover .slider::before { background: var(--sw-off-knob-h); }
+.switch input:checked + .slider { background: var(--accent); border-color: transparent; }
+.switch input:checked + .slider::before { left: 23px; background: var(--on-accent); }
+
+.segs { display: flex; gap: 3px; flex: none; }
+.seg {
+  padding: 3px 9px 4px; font-size: 12px; font-family: inherit; cursor: pointer;
+  color: var(--text2); background: transparent; border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.seg:hover { background: var(--hover); }
+.seg.on { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+
+.links { display: flex; margin: 10px 0 0 -10px; }
+.linkbtn {
+  display: flex; align-items: center; gap: 7px; padding: 4px 10px;
+  font-size: 13px; font-family: inherit; cursor: pointer;
+  color: var(--text2); background: transparent; border: none; border-radius: 4px;
+}
+.linkbtn:hover { background: var(--subtle); color: var(--text1); }
+.linkbtn:active { background: var(--subtle-dis); }
+.linkbtn .glyph { font-size: 13px; }
+
+.footer {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-top: 8px; font-size: 11px; color: var(--muted); gap: 14px;
+}
+#txtCloseHint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#txtFooter { white-space: nowrap; margin-left: auto; }

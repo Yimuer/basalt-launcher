@@ -3,3 +3,12 @@ __pycache__/
 *.log
 .venv/
 venv/
+
+# Tauri build tree
+tauri/node_modules/
+tauri/src-tauri/target/
+tauri/src-tauri/gen/
+tauri/src-tauri/icons/android/
+tauri/src-tauri/icons/ios/
+tauri/src-tauri/icons/*.icns
+tauri/package-lock.json

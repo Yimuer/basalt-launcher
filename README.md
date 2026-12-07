@@ -1,8 +1,21 @@
 # Basalt 启动器 / Basalt Launcher
 
-> **当前默认实现为 WinUI 3。** 源码见 `winui3/`，安装位置为 Basalt 根目录下的 `launcher3/`；`launch.vbs` 优先启动 WinUI 3，缺失时回退到本目录的 WPF `launcher.ps1`。下文主体保留为 WPF 回退版说明。
+> **当前默认实现为 Tauri 2（Rust + WebView2）。** 源码见 `tauri/`，构建 `tauri\build.cmd install`，安装位置为 Basalt 根目录下的 `launcher-tauri/`；`launch.vbs` 按 **Tauri → WinUI 3 → WPF** 顺序取第一个存在的实现。下文主体保留为 WPF 回退版说明。
 
-## 当前实现：WinUI 3
+## 当前实现：Tauri 2（推荐）
+
+[`tauri/`](tauri/) 是 Rust + Tauri 2 重写版（原生 ARM64，单 exe，无 .NET/PowerShell 运行时）：
+
+![Tauri 版界面（浅色主题 + Mica，实时 /metrics）](screenshot-tauri.png)
+
+- 功能与 WPF/WinUI 3 版对齐：启停服务、状态卡（PID/时长/模型/端口/上下文）、`/metrics` 读数（解码/prefill tok/s、GPU、温度、显存）、模型下拉切换（运行中自动重启）、监控面板收放、双开机自启、收进托盘、告警系统通知、深浅主题 + 跟随系统、深/浅色板同款配色
+- 托盘图标沿用「状态着色 + 整幅数字」方案（Rust 内自绘 RGBA 位图，内置 5×7 数字字模）
+- 单实例互斥体与 `show.request` 约定与 WPF 版**共用**（`Local\BasaltLauncher`），两版不会同时抢托盘
+- 材质升级：`实色 / Mica / 亚克力 / 壁纸取色`——Mica 与亚克力是 **DWM 系统真材质**（WPF 拿不到的那个东西，Tauri 一行 `set_effects` 就拿到了）；设置文件沿用 `%LOCALAPPDATA%\BasaltLauncher\settings.json`，旧的 `translucent` 自动映射为 `acrylic`
+- 构建（Windows ARM64/64）：装 Rust（rustup 默认 MSVC 工具链）+ Node 18+，进 `tauri/` 跑 `build.cmd`（内部走 `npm run tauri -- build --no-bundle`；国内网络建议配 rsproxy/npmmirror 镜像，仓库 `.npmrc` 已指 npmmirror），产物 `%CARGO_TARGET_DIR%\release\basalt-launcher-tauri.exe`；`build.cmd install` 或 `install.cmd` 拷到 `<root>\launcher-tauri\`
+- 前端为纯 HTML/CSS/JS（`tauri/src/`，`withGlobalTauri`，无打包器/无 npm 依赖运行期）；业务逻辑（状态机、config.cmd 解析、托盘、面板收放）全部在 Rust `src-tauri/src/main.rs`
+
+## WinUI 3 版（回退一）
 
 当前默认实现位于 [`winui3/`](winui3/)，使用 Windows App SDK 2.7 / WinUI 3，支持真正的系统 Mica、Mica Alt、Desktop Acrylic、深浅主题、实时引擎状态、托盘和三项登录自启。详细构建、安装、测试与回滚说明见 [`winui3/README.md`](winui3/README.md)。
 
