@@ -324,15 +324,23 @@ component AutoRow inherits Rectangle {
     HorizontalLayout {
         spacing: 12px;
         VerticalLayout {
+            horizontal-stretch: 1;
             spacing: 0px;
             HorizontalLayout {
                 spacing: 10px;
-                Text {
-                    text: root.glyph;
-                    font-family: "Segoe Fluent Icons";
-                    font-size: 15px;
-                    color: TH.text2;
-                    vertical-alignment: center;
+                // 图标固定 20px 居中盒：Segoe Fluent Icons 各字形 advance 不一
+                // （电源 vs 铃铛斜杠），不框宽则图标→标题空档忽宽忽窄、标题起点逐行错位
+                Rectangle {
+                    width: 20px;
+                    Text {
+                        x: 0; width: 20px;
+                        text: root.glyph;
+                        font-family: "Segoe Fluent Icons";
+                        font-size: 15px;
+                        color: TH.text2;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
                 Text {
                     text: root.title;
@@ -340,6 +348,7 @@ component AutoRow inherits Rectangle {
                     color: TH.text1;
                     vertical-alignment: center;
                 }
+                Rectangle { horizontal-stretch: 1; }
                 Badge {
                     text: root.badge;
                     kind: root.badge-kind;
@@ -357,7 +366,6 @@ component AutoRow inherits Rectangle {
                 horizontal-stretch: 1;
             }
         }
-        Rectangle { horizontal-stretch: 1; }
         FluentToggle {
             on <=> root.sw;
             toggled => { root.toggled(root.sw); }
