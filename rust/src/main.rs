@@ -690,11 +690,12 @@ pub(crate) fn render_tray_icon(hex: &str, num: Option<&str>, size: u32) -> Vec<u
         u8::from_str_radix(&h[4..6], 16).unwrap_or(0x6E),
     );
     let s = size as i32;
-    let pad = (s / 16).max(1);
+    let pad = (s / 24).max(1);
     let rad = (s / 5).max(2);
     let mut px = vec![0u8; (s * s * 4) as usize];
     let (x0, y0, x1, y1) = (pad, pad, s - pad, s - pad);
-    let bw = ((s - 2 * pad) as f32 / 12.0).max(1.5);
+    // 边框收薄：给数字留出足够的「边框内圈」，3 位数才不顶穿边框
+    let bw = ((s - 2 * pad) as f32 / 24.0).max(1.0);
     for yy in 0..s {
         for xx in 0..s {
             let cx = (xx as f32 + 0.5).clamp(x0 as f32 + rad as f32, x1 as f32 - rad as f32);
@@ -734,16 +735,25 @@ pub(crate) fn render_tray_icon(hex: &str, num: Option<&str>, size: u32) -> Vec<u
         }
     };
     if let Some(txt) = num {
-        let glyphs: Vec<[u8; 7]> = txt.chars().filter_map(glyph).collect();
+        let mut glyphs: Vec<[u8; 7]> = txt.chars().filter_map(glyph).collect();
         if glyphs.len() == txt.chars().count() && !glyphs.is_empty() {
+            // 数字要放进「边框内圈」：inner = 整边 - 2*pad - 2*bw。
+            // 旧版 cell/居中按含边框的整块 (s-2*pad-1) 算且整数截断——3 位数顶穿/贴住
+            // 边框、居中差 ~1px。改为按内圈算 + 四舍五入居中 + 超宽截断。
+            let inner = ((s - 2 * pad) as f32) - 2.0 * bw;
+            let n_max = ((inner + 1.0) / 6.0).max(1.0) as i32;
+            if (glyphs.len() as i32) > n_max {
+                glyphs.truncate(n_max as usize);
+            }
             let n = glyphs.len() as i32;
-            let cell = (((s - 2 * pad - 1) as f32) / (n as f32 * 6.0 - 1.0))
-                .min(((s - 2 * pad - 1) as f32) / 7.0)
+            let cell = (inner / (n as f32 * 6.0 - 1.0))
+                .min((inner - 1.0) / 7.0)
                 .max(1.0) as i32;
             let gw = n * (cell * 5) + (n - 1) * cell;
             let gh = cell * 7;
-            let ox = (s - gw) / 2;
-            let oy = (s - gh) / 2;
+            let base = (pad as f32) + bw; // 内圈左上角
+            let ox = (base + (inner - gw as f32) / 2.0).round() as i32;
+            let oy = (base + (inner - gh as f32) / 2.0).round() as i32;
             for (gi, gl) in glyphs.iter().enumerate() {
                 for row in 0..7usize {
                     for col in 0..5usize {
@@ -774,9 +784,8 @@ pub(crate) fn render_tray_icon(hex: &str, num: Option<&str>, size: u32) -> Vec<u
 
 pub(crate) fn fmt_prefill_k(v: f64) -> String {
     if v >= 1000.0 {
-        let k = v / 1000.0;
-        let s = format!("{:.1}", k);
-        s.trim_end_matches(".0").to_string() + "k"
+        // 托盘读数限 ≤3 字符（"2k" 而非 "2.1k"），否则 4 字符在 24px 图标里放不下
+        format!("{}k", (v / 1000.0).round() as i64)
     } else {
         format!("{}", v.round() as i64)
     }

@@ -10,6 +10,7 @@
 - **托盘不再借道 WebView**：`src/tray.rs` 直接 `Shell_NotifyIconW` + `TrackPopupMenuEx`，图标仍按状态上色 + 整幅数字（沿用 Tauri 版自绘位图方案），单击叫面板 / 双击叫窗口 / 右键全套菜单
 - **材质是 DWM 真材质**：`DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE)` 直接对 winit 窗口设 Mica / 亚克力，Slint 侧只画半透明卡片层；壁纸取色仍是两级降采样近似 Mica
 - **窗口外观（2026-12-08）**：`DWMWA_WINDOW_CORNER_PREFERENCE=DWMWCP_ROUND` 显式锁圆角；Slint 侧叠一层 1px 边框覆盖层（深浅色自适应、不带 TouchArea 所以不拦点击）提高与其他窗口的区分度；`WM_SETICON` 设任务栏 / Alt-Tab 图标（源 `launcher.png` 缩 64×64，缺失退化为状态色托盘图）
+- **托盘读数图标几何（2026-12-08 修）**：5×7 字模数字的 `cell` / 居中改按**边框内圈**（`s-2pad-2bw`）算并四舍五入，边框收薄（`bw=(s-2pad)/24`）留余量；prefill ≥1000 显示 `2k` 而非 `2.1k`（读数限 ≤3 字符）——修「数字顶穿边框 + 不居中」
 - 单实例互斥体仍与 WPF/Tauri 版**共用** `Local\BasaltLauncher`；设置文件仍是 `%LOCALAPPDATA%\BasaltLauncher\settings.json`；`-StartInTray` 参数、开机自启两项、关机看门狗全部沿用
 - 线程模型：worker 线程 1.2 s 轮询写共享快照，UI 线程定时器把快照推给 Slint 属性，托盘线程自己跑 Win32 消息循环；跨线程只传像素/字符串，不传 UI 对象
 - **标题栏拖拽不走模态循环**：`WindowMoveArea` / winit `drag_window` 最终 post `WM_NCLBUTTONDOWN+HTCAPTION` 进 DefWindowProc 的模态移动循环，鼠标抬起一旦丢失整个 UI 线程卡死（所有按钮没反应 + 标题栏「(未响应)」、原生标题栏冒出来）。改为：`TouchArea` 按下只通知 `drag_start` 记录光标-窗口偏移，独立工作线程轮询光标 + `SetWindowPos` 移窗，`GetAsyncKeyState` 检测到左键松开即停——全程无模态循环
