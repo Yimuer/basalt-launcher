@@ -96,6 +96,7 @@ export global TH {
     in property <color> alert-bg: dark ? #FFC8A426 : #9A4A0024;
     in property <color> off-fg: dark ? #9A9A9A : #5E5E5E;
     in property <color> off-bg: dark ? #FFFFFF14 : #00000014;
+    in property <color> popup-bg: dark ? #2D2D2D : #FFFFFF;   // 下拉弹层用不透明实底保可读（不跟玻璃档）
     in property <color> close-hover: #C42B1C;
     in property <color> close-press: #B02A1C;
 }
@@ -132,36 +133,97 @@ component FluentToggle inherits Rectangle {
     }
 }
 
-// ---------- 分段按钮 ----------
-component Seg inherits Rectangle {
-    in property <string> label;
-    in property <string> choice-key;   // 点谁 = 把 material/theme-choice 设成它
-    in property <bool> on;
-    height: 24px;
+// ---------- 自绘下拉框 ----------
+// 替代三组分段按钮（主题/材质/模型）。std ComboBox 配色跟系统调色板、不随应用
+// 深浅色（当年因此才自绘 Seg），这里用 PopupWindow 自绘弹层，颜色全走 TH。
+// 锚点用 absolute-position（lower_absolute_coordinates pass 算全祖先链的窗口坐标）；
+// 弹层超出窗口下缘自动翻向上。
+export struct DropOption {
+    key: string,
+    label: string,
+}
 
-    background: on ? UI.accent : (ta.has-hover ? TH.hover : transparent);
+component Dropdown inherits Rectangle {
+    in property <[DropOption]> options;
+    in property <string> value;           // 当前选中 key
+    in property <string> value-label;     // 当前选中 label
+    in property <length> pref-width: 110px;
+    in property <length> win-height: 620px;
+    callback picked(string);
+    height: 24px;
+    min-width: root.pref-width;
+
+    background: ta.has-hover ? TH.hover : transparent;
     border-radius: 4px;
     border-width: 1px;
-    border-color: on ? UI.accent : TH.border;
+    border-color: TH.border;
     animate background { duration: 90ms; }
 
-    // 内边距给 chip 统一留白：字与字的间距 = 2×padding + 行 spacing，
-    // 选中/悬停背景不再贴字，也不靠字符串里的手写空格造间隙
     HorizontalLayout {
         padding-left: 10px;
-        padding-right: 10px;
+        padding-right: 8px;
+        spacing: 6px;
         Text {
-            text: root.label;
+            text: root.value-label;
             font-size: 12px;
-            color: on ? UI.on-accent : TH.text2;
-            horizontal-alignment: center;
+            color: TH.text1;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: "\u{E70D}";
+            font-family: "Segoe Fluent Icons";
+            font-size: 8px;
+            color: TH.text2;
             vertical-alignment: center;
         }
     }
     ta := TouchArea {
-        clicked => { root.picked-key(root.choice-key); }
+        clicked => { pop.show(); }
     }
-    callback picked-key(string);
+
+    property <length> list-h: root.options.length * 28px + 8px;
+    pop := PopupWindow {
+        x: root.absolute-position.x;
+        y: (root.absolute-position.y + root.height + 2px + root.list-h > root.win-height)
+            ? root.absolute-position.y - root.list-h - 2px
+            : root.absolute-position.y + root.height + 2px;
+        width: root.width;
+        height: root.list-h;
+
+        Rectangle {
+            Rectangle { background: TH.popup-bg; border-radius: 4px; border-width: 1px; border-color: TH.border; }
+            VerticalLayout {
+                padding-top: 4px;
+                padding-bottom: 4px;
+                spacing: 0px;
+                for opt in root.options: item := Rectangle {
+                    height: 28px;
+                    background: itta.has-hover ? TH.hover : transparent;
+                    Text {
+                        x: 8px; width: 14px;
+                        text: root.value == opt.key ? "\u{E73E}" : "";
+                        font-family: "Segoe Fluent Icons";
+                        font-size: 10px;
+                        color: UI.accent;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        x: 26px; width: parent.width - 34px;
+                        text: opt.label;
+                        font-size: 12px;
+                        color: TH.text1;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    itta := TouchArea {
+                        clicked => { root.picked(opt.key); }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // ---------- 链接按钮 ----------
@@ -566,22 +628,17 @@ export component MainWindow inherits Window {
                         color: TH.text3;
                         vertical-alignment: center;
                     }
-                    HorizontalLayout {
-                        spacing: 3px;
-                        Seg {
-                            label: UI.model-names[0];
-                            choice-key: "0";
-                            on: UI.model-index == 0;
-                            horizontal-stretch: 1;
-                            picked-key(k) => { UI.model-picked(0); }
-                        }
-                        Seg {
-                            label: UI.model-names[1];
-                            choice-key: "1";
-                            on: UI.model-index == 1;
-                            horizontal-stretch: 1;
-                            picked-key(k) => { UI.model-picked(1); }
-                        }
+                    Dropdown {
+                        horizontal-stretch: 1;
+                        pref-width: 180px;
+                        win-height: root.height;
+                        value: UI.model-index == 0 ? "0" : "1";
+                        value-label: UI.model-names[UI.model-index];
+                        options: [
+                            { key: "0", label: UI.model-names[0] },
+                            { key: "1", label: UI.model-names[1] },
+                        ];
+                        picked(k) => { UI.model-picked(k == "1" ? 1 : 0); }
                     }
                 }
             }
@@ -659,23 +716,16 @@ export component MainWindow inherits Window {
                         }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    HorizontalLayout {
-                        spacing: 3px;
-                        Seg {
-                            label: "深色"; choice-key: "dark";
-                            on: UI.theme-choice == "dark";
-                            picked-key(k) => { UI.theme-picked(k); }
-                        }
-                        Seg {
-                            label: "浅色"; choice-key: "light";
-                            on: UI.theme-choice == "light";
-                            picked-key(k) => { UI.theme-picked(k); }
-                        }
-                        Seg {
-                            label: "跟随系统"; choice-key: "system";
-                            on: UI.theme-choice == "system";
-                            picked-key(k) => { UI.theme-picked(k); }
-                        }
+                    Dropdown {
+                        win-height: root.height;
+                        value: UI.theme-choice;
+                        value-label: UI.theme-choice == "dark" ? "深色" : UI.theme-choice == "light" ? "浅色" : "跟随系统";
+                        options: [
+                            { key: "dark", label: "深色" },
+                            { key: "light", label: "浅色" },
+                            { key: "system", label: "跟随系统" },
+                        ];
+                        picked(k) => { UI.theme-picked(k); }
                     }
                 }
                 Rectangle { height: 9px; }
@@ -698,28 +748,17 @@ export component MainWindow inherits Window {
                         }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    HorizontalLayout {
-                        spacing: 3px;
-                        Seg {
-                            label: "实色"; choice-key: "opaque";
-                            on: UI.material == "opaque";
-                            picked-key(k) => { UI.material-picked(k); }
-                        }
-                        Seg {
-                            label: "Mica"; choice-key: "mica";
-                            on: UI.material == "mica";
-                            picked-key(k) => { UI.material-picked(k); }
-                        }
-                        Seg {
-                            label: "亚克力"; choice-key: "acrylic";
-                            on: UI.material == "acrylic";
-                            picked-key(k) => { UI.material-picked(k); }
-                        }
-                        Seg {
-                            label: "壁纸取色"; choice-key: "wallpaper";
-                            on: UI.material == "wallpaper";
-                            picked-key(k) => { UI.material-picked(k); }
-                        }
+                    Dropdown {
+                        win-height: root.height;
+                        value: UI.material;
+                        value-label: UI.material == "opaque" ? "实色" : UI.material == "mica" ? "Mica" : UI.material == "acrylic" ? "亚克力" : "壁纸取色";
+                        options: [
+                            { key: "opaque", label: "实色" },
+                            { key: "mica", label: "Mica" },
+                            { key: "acrylic", label: "亚克力" },
+                            { key: "wallpaper", label: "壁纸取色" },
+                        ];
+                        picked(k) => { UI.material-picked(k); }
                     }
                 }
             }
