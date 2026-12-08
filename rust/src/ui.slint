@@ -1,0 +1,751 @@
+// Basalt 启动器（纯 Rust / Slint 1.19 版）界面。
+// 色板与尺寸对齐 Tauri 版 styles.css（源头是 WPF launcher.ps1 ThemePalettes）。
+// 强调色派生色（accent-h/p/text、on-accent）由 Rust 按 UISettings 算好推入 UI 全局。
+
+// ---- 宿主 ↔ UI 状态（Rust 推进来） ----
+export global UI {
+    in-out property <string> theme-choice: "system";
+    in property <bool> system-light: false;
+    in-out property <string> material: "mica";
+    in property <image> wallpaper-img;
+
+    in property <string> subtitle: "…";
+    in property <string> status-icon: "\u{E7E8}";
+    in property <color> icon-color: #9A9A9A;
+    in property <string> state-label: "正在检查…";
+    in property <string> uptime: "";
+    in property <string> meta: "…";
+    in property <string> metrics: "";
+    in property <bool> metrics-on: false;
+    in property <string> hint: "";
+    in property <color> hint-color: #9A9A9A;
+
+    in property <[string]> model-names: ["Qwen4-35B-A3B (1M)", "Qwen3.8-Flash-Next (262k)"];
+    in-out property <int> model-index: 0;
+
+    in property <bool> can-start: true;
+    in property <bool> can-stop: false;
+
+    in-out property <bool> autostart-on: false;
+    in property <string> autostart-badge: "已关闭";
+    in property <int> autostart-kind: 0;   // 0 off 1 on 2 missing 3 noflag
+    in-out property <bool> launcher-autostart-on: false;
+    in property <string> launcher-badge: "已关闭";
+    in property <int> launcher-kind: 0;
+
+    in property <string> mat-hint: "系统 Mica（Win11 真材质）";
+    in property <string> close-hint: "点 × 收进系统托盘，服务继续运行；托盘右键「退出」才关程序";
+    in property <string> footer: "Basalt · Launcher Rust 3.0";
+
+    in property <color> accent: #0078D4;
+    in property <color> accent-h: #1A87DA;
+    in property <color> accent-p: #006CBC;
+    in property <color> accent-text: #429CE3;
+    in property <color> on-accent: white;
+
+    // ---- UI → Rust ----
+    callback start-service();
+    callback stop-service();
+    callback open-web();
+    callback open-log();
+    callback open-cfg();
+    callback toggle-panel();
+    callback min-window();
+    callback close-window();
+    callback drag-window();
+    callback theme-picked(string);
+    callback material-picked(string);
+    callback autostart-toggled(bool);
+    callback launcher-autostart-toggled(bool);
+    callback model-picked(int);
+}
+
+// ---- 主题派生表（对齐 CSS [data-theme] 两套 + 材质覆盖） ----
+export global TH {
+    in property <bool> dark: UI.theme-choice == "dark" || (UI.theme-choice == "system" && !UI.system-light);
+    in property <bool> glass: UI.material == "mica" || UI.material == "acrylic";
+    in property <bool> wall: UI.material == "wallpaper";
+    in property <bool> opaque: UI.material == "opaque";
+
+    in property <color> text1: dark ? white : #1B1B1B;
+    in property <color> text2: dark ? #C8C8C8 : #444444;
+    in property <color> text3: dark ? #9A9A9A : #5E5E5E;
+    in property <color> muted: #7A7A7A;
+    in property <color> disabled: dark ? #5C5C5C : #A8A8A8;
+    // --card 四档：mica .62 / acrylic .5 / wallpaper .66|.72 / 实色（同 CSS）
+    in property <color> card: UI.material == "mica" ? (dark ? #2B2B2B9E : #FFFFFF9E)
+        : UI.material == "acrylic" ? (dark ? #2B2B2B80 : #FFFFFF80)
+        : wall ? (dark ? #2B2B2BA8 : #FFFFFFB8)
+        : dark ? #2B2B2B : #FFFFFF;
+    in property <color> border: dark ? #FFFFFF14 : #0000001A;
+    in property <color> hairline: dark ? #FFFFFF0F : #0000000F;
+    in property <color> subtle: dark ? #FFFFFF0F : #0000000D;
+    in property <color> subtle-hover: dark ? #FFFFFF17 : #00000017;
+    in property <color> subtle-dis: dark ? #FFFFFF08 : #00000008;
+    in property <color> hover: dark ? #FFFFFF14 : #00000012;
+    in property <color> pressed: dark ? #FFFFFF0A : #0000000D;
+    in property <color> sw-off-border: dark ? #8A8A8A : #868686;
+    in property <color> sw-off-knob: dark ? #9A9A9A : #5D5D5D;
+    in property <color> sw-off-border-h: dark ? #C8C8C8 : #1B1B1B;
+    in property <color> sw-off-knob-h: dark ? #C8C8C8 : #1B1B1B;
+    in property <color> ok: dark ? #6CCB5F : #0E7A38;
+    in property <color> ok-bg: dark ? #6CCB5F1F : #0E7A381F;
+    in property <color> warn: dark ? #FF99A4 : #C42B1C;
+    in property <color> warn-bg: dark ? #FF99A426 : #C42B1C24;
+    in property <color> alert: dark ? #FFC8A4 : #9A4A00;
+    in property <color> alert-bg: dark ? #FFC8A426 : #9A4A0024;
+    in property <color> off-fg: dark ? #9A9A9A : #5E5E5E;
+    in property <color> off-bg: dark ? #FFFFFF14 : #00000014;
+    in property <color> close-hover: #C42B1C;
+    in property <color> close-press: #B02A1C;
+}
+
+// ---------- Fluent 开关 40×20 ----------
+component FluentToggle inherits Rectangle {
+    width: 40px;
+    height: 20px;
+    in-out property <bool> on;
+    callback toggled();
+
+    Rectangle {
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: on ? UI.accent : (ta.has-hover ? TH.sw-off-border-h : TH.sw-off-border);
+        background: on ? UI.accent : transparent;
+        animate background { duration: 120ms; }
+    }
+    Rectangle {
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        x: on ? 23px : 3px;
+        y: 3px;
+        background: on ? UI.on-accent : (ta.has-hover ? TH.sw-off-knob-h : TH.sw-off-knob);
+        animate x { duration: 120ms; }
+        animate background { duration: 120ms; }
+    }
+    ta := TouchArea {
+        clicked => {
+            root.on = !root.on;
+            root.toggled();
+        }
+    }
+}
+
+// ---------- 分段按钮 ----------
+component Seg inherits Rectangle {
+    in property <string> label;
+    in property <string> choice-key;   // 点谁 = 把 material/theme-choice 设成它
+    in property <bool> on;
+    height: 24px;
+
+    background: on ? UI.accent : (ta.has-hover ? TH.hover : transparent);
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: on ? UI.accent : TH.border;
+    animate background { duration: 90ms; }
+
+    Text {
+        text: root.label;
+        font-size: 12px;
+        color: on ? UI.on-accent : TH.text2;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.picked-key(root.choice-key); }
+    }
+    callback picked-key(string);
+}
+
+// ---------- 链接按钮 ----------
+component LinkBtn inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    callback picked();
+
+    background: ta.pressed ? TH.subtle-dis : (ta.has-hover ? TH.subtle : transparent);
+    border-radius: 4px;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 7px;
+        Text {
+            text: root.glyph;
+            font-family: "Segoe Fluent Icons";
+            font-size: 13px;
+            color: ta.has-hover ? TH.text1 : TH.text2;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.label;
+            font-size: 13px;
+            color: ta.has-hover ? TH.text1 : TH.text2;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        clicked => { root.picked(); }
+    }
+}
+
+// ---------- 标题栏按钮 ----------
+component CapBtn inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> is-close: false;
+    callback picked();
+    width: 42px;
+    height: 30px;
+
+    background: ta.pressed ? (is-close ? TH.close-press : TH.pressed)
+        : ta.has-hover ? (is-close ? TH.close-hover : TH.hover) : transparent;
+    border-radius: 4px;
+
+    Text {
+        text: root.glyph;
+        font-family: "Segoe Fluent Icons";
+        font-size: 10px;
+        color: ta.has-hover && is-close ? white : (ta.has-hover ? TH.text1 : TH.text2);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.picked(); }
+    }
+}
+
+// ---------- 主按钮 ----------
+component MainBtn inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    in property <bool> accent-kind: false;
+    in property <bool> disabled: false;
+    callback picked();
+    height: 34px;
+
+    in property <bool> hov: !disabled && ta.has-hover;
+    in property <bool> prs: !disabled && ta.pressed;
+    background: disabled ? (accent-kind ? TH.subtle : TH.subtle-dis)
+        : accent-kind ? (prs ? UI.accent-p : (hov ? UI.accent-h : UI.accent))
+        : (prs ? TH.subtle-dis : (hov ? TH.subtle-hover : TH.subtle));
+    border-radius: 4px;
+    border-width: accent-kind || disabled ? 0px : 1px;
+    border-color: TH.border;
+    animate background { duration: 90ms; }
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        Text {
+            text: root.glyph;
+            font-family: "Segoe Fluent Icons";
+            font-size: 12px;
+            color: disabled ? TH.disabled : (accent-kind ? UI.on-accent : TH.text1);
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.label;
+            font-size: 14px;
+            color: disabled ? TH.disabled : (accent-kind ? UI.on-accent : TH.text1);
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        enabled: !root.disabled;
+        clicked => { root.picked(); }
+    }
+}
+
+// ---------- 状态徽章 ----------
+component Badge inherits Rectangle {
+    in property <string> text;
+    in property <int> kind;
+    in property <color> ok-c;
+    in property <color> ok-bg-c;
+    in property <color> warn-c;
+    in property <color> warn-bg-c;
+    in property <color> alert-c;
+    in property <color> alert-bg-c;
+
+    background: kind == 1 ? ok-bg-c : kind == 2 ? warn-bg-c : kind == 3 ? alert-bg-c : TH.off-bg;
+    border-radius: 4px;
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        padding-top: 1px;
+        padding-bottom: 2px;
+        Text {
+            text: root.text;
+            font-size: 11px;
+            color: kind == 1 ? ok-c : kind == 2 ? warn-c : kind == 3 ? alert-c : TH.off-fg;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// ---------- 卡片 ----------
+component Card inherits Rectangle {
+    in property <bool> tight: false;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: TH.border;
+    background: TH.card;
+
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: root.tight ? 10px : 12px;
+        padding-bottom: root.tight ? 10px : 12px;
+        spacing: 0px;
+        @children
+    }
+}
+
+// ---------- 自启行 ----------
+component AutoRow inherits Rectangle {
+    in property <string> glyph;
+    in property <string> title;
+    in property <string> desc;
+    in property <string> badge;
+    in property <int> badge-kind;
+    in-out property <bool> sw;
+    callback toggled(bool);
+
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            spacing: 0px;
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: root.glyph;
+                    font-family: "Segoe Fluent Icons";
+                    font-size: 15px;
+                    color: TH.text2;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.title;
+                    font-size: 14px;
+                    color: TH.text1;
+                    vertical-alignment: center;
+                }
+                Badge {
+                    text: root.badge;
+                    kind: root.badge-kind;
+                    ok-c: TH.ok; ok-bg-c: TH.ok-bg;
+                    warn-c: TH.warn; warn-bg-c: TH.warn-bg;
+                    alert-c: TH.alert; alert-bg-c: TH.alert-bg;
+                }
+            }
+            Rectangle { height: 3px; }
+            Text {
+                text: root.desc;
+                font-size: 12px;
+                color: TH.text3;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        FluentToggle {
+            on <=> root.sw;
+            toggled => { root.toggled(root.sw); }
+        }
+    }
+}
+
+// ---------- 主窗口 ----------
+export component MainWindow inherits Window {
+    title: "Basalt 启动器";
+    no-frame: true;
+    preferred-width: 496px;
+    background: transparent; // Mica/亚克力/壁纸材质靠 DWM 或自绘层透出
+    // 可见性 = Rust 侧 ui.window().show()/hide() 显式控制（Slint 无自动显示）
+    // 不写 preferred-height：Slint 按内容自适应（SizeToContent）
+    // resizable / close-requested 走 Rust 侧（set 不到 .slint）
+
+    // 实色材质：根渐变底（--root-top → --root-bottom）
+    Rectangle {
+        visible: TH.opaque;
+        background: @linear-gradient(180deg, TH.dark ? #212121 : #F7F7F7, TH.dark ? #1E1E1E : #EFEFEF);
+    }
+    // 壁纸取色三件套（对应 #wallpaperBg + #wallpaperTint + ::before 强调纱）
+    // 88×54 放大 = 天然糊图（软件渲染不支持 layer.blur，用双线性近似 26px blur）
+    Rectangle {
+        visible: TH.wall && UI.wallpaper-img.width > 0;
+        Image {
+            source: UI.wallpaper-img;
+            image-fit: ImageFit.fill;
+            width: parent.width;
+            height: parent.height;
+        }
+    }
+    Rectangle {
+        visible: TH.wall;
+        background: @linear-gradient(180deg,
+            TH.dark ? #212121D1 : #F7F7F7DB,
+            TH.dark ? #1E1E1ED9 : #EFEFEFE3);
+    }
+    Rectangle {
+        visible: TH.wall;
+        background: UI.accent.with-alpha(31);
+    }
+
+    VerticalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 4px;
+        padding-bottom: 18px;
+        spacing: 0px;
+
+        // ---- 标题栏（按下即交 Win32 拖拽） ----
+        Rectangle {
+            height: 40px;
+            TouchArea {
+                pointer-event(ev) => {
+                    if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                        UI.drag-window();
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding-left: 16px;
+                spacing: 0px;
+                VerticalLayout {
+                    spacing: 0px;
+                    Rectangle { height: 5px; }
+                    HorizontalLayout {
+                        spacing: 9px;
+                        Text {
+                            text: "\u{E7E8}";
+                            font-family: "Segoe Fluent Icons";
+                            font-size: 15px;
+                            color: UI.accent;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "Basalt 启动器";
+                            font-size: 12px;
+                            color: TH.text2;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    padding-top: 5px;
+                    padding-right: 5px;
+                    spacing: 0px;
+                    HorizontalLayout {
+                        spacing: 0px;
+                        CapBtn {
+                            glyph: "\u{E921}";
+                            picked => { UI.min-window(); }
+                        }
+                        CapBtn {
+                            glyph: "\u{E8BB}";
+                            is-close: true;
+                            picked => { UI.close-window(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 2px; }
+
+        Text {
+            text: "本地 AI 推理服务";
+            font-size: 20px;
+            font-weight: 600;
+            color: TH.text1;
+        }
+        Rectangle { height: 2px; }
+        Text {
+            text: UI.subtitle;
+            font-size: 12px;
+            color: TH.text3;
+            overflow: elide;
+        }
+
+        // ---- 状态卡 ----
+        Rectangle { height: 16px; }
+        Card {
+            VerticalLayout {
+                spacing: 0px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: UI.status-icon;
+                        font-family: "Segoe Fluent Icons";
+                        font-size: 16px;
+                        color: UI.icon-color;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: UI.state-label;
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: TH.text1;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text {
+                        text: UI.uptime;
+                        font-size: 12px;
+                        color: TH.text3;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle { height: 4px; }
+                HorizontalLayout {
+                    padding-left: 26px;
+                    Text {
+                        text: UI.meta;
+                        font-size: 12px;
+                        color: TH.text2;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+                Rectangle { height: 4px; visible: UI.metrics-on; }
+                HorizontalLayout {
+                    padding-left: 26px;
+                    visible: UI.metrics-on;
+                    Text {
+                        text: UI.metrics;
+                        font-size: 12px;
+                        color: UI.accent-text;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+                Rectangle { height: 2px; }
+                HorizontalLayout {
+                    padding-left: 26px;
+                    Text {
+                        text: UI.hint;
+                        font-size: 12px;
+                        color: UI.hint-color;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+                Rectangle { height: 7px; }
+                HorizontalLayout {
+                    padding-left: 26px;
+                    spacing: 10px;
+                    Text {
+                        text: "加载模型";
+                        font-size: 12px;
+                        color: TH.text3;
+                        vertical-alignment: center;
+                    }
+                    HorizontalLayout {
+                        spacing: 3px;
+                        Seg {
+                            label: UI.model-names[0];
+                            choice-key: "0";
+                            on: UI.model-index == 0;
+                            horizontal-stretch: 1;
+                            picked-key(k) => { UI.model-picked(0); }
+                        }
+                        Seg {
+                            label: UI.model-names[1];
+                            choice-key: "1";
+                            on: UI.model-index == 1;
+                            horizontal-stretch: 1;
+                            picked-key(k) => { UI.model-picked(1); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- 主按钮 ----
+        Rectangle { height: 16px; }
+        HorizontalLayout {
+            spacing: 8px;
+            MainBtn {
+                glyph: "\u{E768}";
+                label: "启动服务";
+                accent-kind: true;
+                disabled: !UI.can-start;
+                picked => { UI.start-service(); }
+            }
+            MainBtn {
+                glyph: "\u{E71A}";
+                label: "停止服务";
+                disabled: !UI.can-stop;
+                picked => { UI.stop-service(); }
+            }
+        }
+
+        // ---- 自启卡 ----
+        Rectangle { height: 12px; }
+        Card {
+            tight: true;
+            VerticalLayout {
+                spacing: 0px;
+                AutoRow {
+                    glyph: "\u{E7E8}";
+                    title: "服务开机自启动";
+                    desc: "登录 Windows 后静默加载服务，无需手动启动";
+                    badge: UI.autostart-badge;
+                    badge-kind: UI.autostart-kind;
+                    sw <=> UI.autostart-on;
+                    toggled(v) => { UI.autostart-toggled(v); }
+                }
+                Rectangle { height: 9px; }
+                Rectangle { height: 1px; background: TH.hairline; }
+                Rectangle { height: 9px; }
+                AutoRow {
+                    glyph: "\u{E7ED}";
+                    title: "启动器开机自启";
+                    desc: "登录后启动器收在右下角托盘（不弹窗、不加载模型）";
+                    badge: UI.launcher-badge;
+                    badge-kind: UI.launcher-kind;
+                    sw <=> UI.launcher-autostart-on;
+                    toggled(v) => { UI.launcher-autostart-toggled(v); }
+                }
+            }
+        }
+
+        // ---- 外观卡 ----
+        Rectangle { height: 12px; }
+        Card {
+            tight: true;
+            VerticalLayout {
+                spacing: 0px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        spacing: 0px;
+                        Text {
+                            text: "主题";
+                            font-size: 14px;
+                            color: TH.text1;
+                        }
+                        Rectangle { height: 3px; }
+                        Text {
+                            text: "深色 / 浅色，或实时跟随 Windows";
+                            font-size: 12px;
+                            color: TH.text3;
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    HorizontalLayout {
+                        spacing: 3px;
+                        Seg {
+                            label: "深色"; choice-key: "dark";
+                            on: UI.theme-choice == "dark";
+                            picked-key(k) => { UI.theme-picked(k); }
+                        }
+                        Seg {
+                            label: "浅色"; choice-key: "light";
+                            on: UI.theme-choice == "light";
+                            picked-key(k) => { UI.theme-picked(k); }
+                        }
+                        Seg {
+                            label: "跟随系统"; choice-key: "system";
+                            on: UI.theme-choice == "system";
+                            picked-key(k) => { UI.theme-picked(k); }
+                        }
+                    }
+                }
+                Rectangle { height: 9px; }
+                Rectangle { height: 1px; background: TH.hairline; }
+                Rectangle { height: 9px; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        spacing: 0px;
+                        Text {
+                            text: "背景材质";
+                            font-size: 14px;
+                            color: TH.text1;
+                        }
+                        Rectangle { height: 3px; }
+                        Text {
+                            text: UI.mat-hint;
+                            font-size: 12px;
+                            color: TH.text3;
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    HorizontalLayout {
+                        spacing: 3px;
+                        Seg {
+                            label: "实色"; choice-key: "opaque";
+                            on: UI.material == "opaque";
+                            picked-key(k) => { UI.material-picked(k); }
+                        }
+                        Seg {
+                            label: "Mica"; choice-key: "mica";
+                            on: UI.material == "mica";
+                            picked-key(k) => { UI.material-picked(k); }
+                        }
+                        Seg {
+                            label: "亚克力"; choice-key: "acrylic";
+                            on: UI.material == "acrylic";
+                            picked-key(k) => { UI.material-picked(k); }
+                        }
+                        Seg {
+                            label: "壁纸取色"; choice-key: "wallpaper";
+                            on: UI.material == "wallpaper";
+                            picked-key(k) => { UI.material-picked(k); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- 快捷链接 ----
+        Rectangle { height: 10px; }
+        HorizontalLayout {
+            spacing: 0px;
+            LinkBtn {
+                glyph: "\u{E774}"; label: "打开网页";
+                picked => { UI.open-web(); }
+            }
+            LinkBtn {
+                glyph: "\u{E8A5}"; label: "引擎日志";
+                picked => { UI.open-log(); }
+            }
+            LinkBtn {
+                glyph: "\u{E7E8}"; label: "监控面板";
+                picked => { UI.toggle-panel(); }
+            }
+            LinkBtn {
+                glyph: "\u{E713}"; label: "参数配置";
+                picked => { UI.open-cfg(); }
+            }
+        }
+
+        // ---- 页脚 ----
+        Rectangle { height: 8px; }
+        HorizontalLayout {
+            spacing: 14px;
+            Text {
+                text: UI.close-hint;
+                font-size: 11px;
+                color: TH.muted;
+                overflow: elide;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            Text {
+                text: UI.footer;
+                font-size: 11px;
+                color: TH.muted;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

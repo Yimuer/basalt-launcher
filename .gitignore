@@ -4,6 +4,9 @@ __pycache__/
 .venv/
 venv/
 
+# Rust (Slint) build tree
+rust/target/
+
 # Tauri build tree
 tauri/node_modules/
 tauri/src-tauri/target/

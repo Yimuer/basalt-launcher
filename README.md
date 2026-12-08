@@ -1,8 +1,21 @@
 # Basalt 启动器 / Basalt Launcher
 
-> **当前默认实现为 Tauri 2（Rust + WebView2）。** 源码见 `tauri/`，构建 `tauri\build.cmd install`，安装位置为 Basalt 根目录下的 `launcher-tauri/`；`launch.vbs` 按 **Tauri → WinUI 3 → WPF** 顺序取第一个存在的实现。下文主体保留为 WPF 回退版说明。
+> **当前默认实现为纯 Rust + Slint（无 WebView、无 .NET）。** 源码见 `rust/`，构建 `rust\build.cmd`、安装 `rust\install.cmd`，安装位置为 Basalt 根目录下的 `launcher-rust/`；`launch.vbs` 按 **Rust → Tauri → WinUI 3 → WPF** 顺序取第一个存在的实现，删掉 `launcher-rust\` 即回滚到 Tauri 版。下文主体保留为 WPF 回退版说明。
 
-## 当前实现：Tauri 2（推荐）
+## 当前实现：纯 Rust + Slint（推荐）
+
+[`rust/`](rust/) 是三份重写里最干净的一份：**Slint 1.19 原生控件树 + winit 软件渲染后端**，一个 exe（~6 MB）把 Tauri 版的业务逻辑全部搬过来，连 WebView2 都不要了：
+
+- 界面用 `.slint` 声明式重写（`src/ui.slint`）：状态卡、`/metrics` 读数、模型下拉、外观卡（深/浅/跟随系统 × 实色/Mica/亚克力/壁纸）、Fluent 开关与分段按钮、40 px 自绘标题栏，配色与 Tauri 版逐值对齐
+- **托盘不再借道 WebView**：`src/tray.rs` 直接 `Shell_NotifyIconW` + `TrackPopupMenuEx`，图标仍按状态上色 + 整幅数字（沿用 Tauri 版自绘位图方案），单击叫面板 / 双击叫窗口 / 右键全套菜单
+- **材质是 DWM 真材质**：`DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE)` 直接对 winit 窗口设 Mica / 亚克力，Slint 侧只画半透明卡片层；壁纸取色仍是两级降采样近似 Mica
+- 单实例互斥体仍与 WPF/Tauri 版**共用** `Local\BasaltLauncher`；设置文件仍是 `%LOCALAPPDATA%\BasaltLauncher\settings.json`；`-StartInTray` 参数、开机自启两项、关机看门狗全部沿用
+- 线程模型：worker 线程 1.2 s 轮询写共享快照，UI 线程定时器把快照推给 Slint 属性，托盘线程自己跑 Win32 消息循环；跨线程只传像素/字符串，不传 UI 对象
+- 构建：装 Rust（rustup 默认工具链）即可，无 Node。`rust\build.cmd` → 产物 `%CARGO_TARGET_DIR%\release\basalt-launcher-rust.exe`；`rust\install.cmd` 拷到 `<root>\launcher-rust\`。国内网络建议配 rsproxy 镜像
+
+## 回退一：Tauri 2
+
+删掉 `<root>\launcher-rust\` 后 `launch.vbs` 自动落到这份。
 
 [`tauri/`](tauri/) 是 Rust + Tauri 2 重写版（原生 ARM64，单 exe，无 .NET/PowerShell 运行时）：
 
@@ -15,9 +28,9 @@
 - 构建（Windows ARM64/64）：装 Rust（rustup 默认 MSVC 工具链）+ Node 18+，进 `tauri/` 跑 `build.cmd`（内部走 `npm run tauri -- build --no-bundle`；国内网络建议配 rsproxy/npmmirror 镜像，仓库 `.npmrc` 已指 npmmirror），产物 `%CARGO_TARGET_DIR%\release\basalt-launcher-tauri.exe`；`build.cmd install` 或 `install.cmd` 拷到 `<root>\launcher-tauri\`
 - 前端为纯 HTML/CSS/JS（`tauri/src/`，`withGlobalTauri`，无打包器/无 npm 依赖运行期）；业务逻辑（状态机、config.cmd 解析、托盘、面板收放）全部在 Rust `src-tauri/src/main.rs`
 
-## WinUI 3 版（回退一）
+## 回退二：WinUI 3 版
 
-当前默认实现位于 [`winui3/`](winui3/)，使用 Windows App SDK 2.7 / WinUI 3，支持真正的系统 Mica、Mica Alt、Desktop Acrylic、深浅主题、实时引擎状态、托盘和三项登录自启。详细构建、安装、测试与回滚说明见 [`winui3/README.md`](winui3/README.md)。
+[`winui3/`](winui3/) 使用 Windows App SDK 2.7 / WinUI 3，支持真正的系统 Mica、Mica Alt、Desktop Acrylic、深浅主题、实时引擎状态、托盘和三项登录自启。详细构建、安装、测试与回滚说明见 [`winui3/README.md`](winui3/README.md)。
 
 The current implementation is a WinUI 3 app in [`winui3/`](winui3/). The original PowerShell/WPF launcher is retained below and remains available as a fallback.
 
