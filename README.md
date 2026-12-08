@@ -9,8 +9,11 @@
 - 界面用 `.slint` 声明式重写（`src/ui.slint`）：状态卡、`/metrics` 读数、模型下拉、外观卡（深/浅/跟随系统 × 实色/Mica/亚克力/壁纸）、Fluent 开关与分段按钮、40 px 自绘标题栏，配色与 Tauri 版逐值对齐
 - **托盘不再借道 WebView**：`src/tray.rs` 直接 `Shell_NotifyIconW` + `TrackPopupMenuEx`，图标仍按状态上色 + 整幅数字（沿用 Tauri 版自绘位图方案），单击叫面板 / 双击叫窗口 / 右键全套菜单
 - **材质是 DWM 真材质**：`DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE)` 直接对 winit 窗口设 Mica / 亚克力，Slint 侧只画半透明卡片层；壁纸取色仍是两级降采样近似 Mica
+- **窗口外观（2026-12-08）**：`DWMWA_WINDOW_CORNER_PREFERENCE=DWMWCP_ROUND` 显式锁圆角；Slint 侧叠一层 1px 边框覆盖层（深浅色自适应、不带 TouchArea 所以不拦点击）提高与其他窗口的区分度；`WM_SETICON` 设任务栏 / Alt-Tab 图标（源 `launcher.png` 缩 64×64，缺失退化为状态色托盘图）
 - 单实例互斥体仍与 WPF/Tauri 版**共用** `Local\BasaltLauncher`；设置文件仍是 `%LOCALAPPDATA%\BasaltLauncher\settings.json`；`-StartInTray` 参数、开机自启两项、关机看门狗全部沿用
 - 线程模型：worker 线程 1.2 s 轮询写共享快照，UI 线程定时器把快照推给 Slint 属性，托盘线程自己跑 Win32 消息循环；跨线程只传像素/字符串，不传 UI 对象
+- **标题栏拖拽不走模态循环**：`WindowMoveArea` / winit `drag_window` 最终 post `WM_NCLBUTTONDOWN+HTCAPTION` 进 DefWindowProc 的模态移动循环，鼠标抬起一旦丢失整个 UI 线程卡死（所有按钮没反应 + 标题栏「(未响应)」、原生标题栏冒出来）。改为：`TouchArea` 按下只通知 `drag_start` 记录光标-窗口偏移，独立工作线程轮询光标 + `SetWindowPos` 移窗，`GetAsyncKeyState` 检测到左键松开即停——全程无模态循环
+- **锁纪律**：`refresh_ui → build_ui_snapshot` 会重锁 `settings` 等全部 `st.*` 锁，所以 `set_theme` / `set_material_pref` 这类 setter **必须**在调 `refresh_ui` 前释放 `settings` 锁（限定在 `{}` 块内），否则同线程重入死锁——这正是此前「点外观/主题按钮没反应」的根因
 - 构建：装 Rust（rustup 默认工具链）即可，无 Node。`rust\build.cmd` → 产物 `%CARGO_TARGET_DIR%\release\basalt-launcher-rust.exe`；`rust\install.cmd` 拷到 `<root>\launcher-rust\`。国内网络建议配 rsproxy 镜像
 
 ## 回退一：Tauri 2

@@ -52,7 +52,7 @@ export global UI {
     callback toggle-panel();
     callback min-window();
     callback close-window();
-    callback drag-window();
+    callback drag-start();
     callback theme-picked(string);
     callback material-picked(string);
     callback autostart-toggled(bool);
@@ -403,13 +403,18 @@ export component MainWindow inherits Window {
         padding-bottom: 18px;
         spacing: 0px;
 
-        // ---- 标题栏（按下即交 Win32 拖拽） ----
+        // ---- 标题栏（内建拖拽区） ----
         Rectangle {
             height: 40px;
+            // 标题栏拖拽：TouchArea 只负责「按下」→ 通知 Rust 侧 drag_start，
+            // 实际移动由独立工作线程轮询光标 + SetWindowPos 完成（见 main.rs drag_loop）。
+            // 不用 WindowMoveArea / drag_window —— 它们走 WM_NCLBUTTONDOWN/HTCAPTION
+            // DefWindowProc 模态循环，鼠标消息一旦丢失整个 UI 线程卡死（按钮全失灵 + (未响应)）。
+            // 置于 HorizontalLayout 之前：—/× 按钮在其上层，仍正常可点。
             TouchArea {
                 pointer-event(ev) => {
                     if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
-                        UI.drag-window();
+                        UI.drag-start();
                     }
                 }
             }
@@ -747,5 +752,16 @@ export component MainWindow inherits Window {
                 vertical-alignment: center;
             }
         }
+    }
+
+    // ---- 窗口描边：1px 边框勾出窗口轮廓（与其他窗口区分度），圆角与 DWM 对齐。
+    //      无 TouchArea，纯覆盖层不拦截点击；置顶绘制，实色/玻璃/壁纸材质下都可见。 ----
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        border-width: 1px;
+        border-color: TH.dark ? #FFFFFF38 : #00000030;
+        border-radius: 8px;
     }
 }

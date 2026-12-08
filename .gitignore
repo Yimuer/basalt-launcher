@@ -6,6 +6,8 @@ venv/
 
 # Rust (Slint) build tree
 rust/target/
+# Installed launcher binaries (rust\install.cmd output, not repo content)
+launcher-rust/
 
 # Tauri build tree
 tauri/node_modules/

@@ -26,7 +26,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -40,6 +40,7 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ,
@@ -54,14 +55,15 @@ use windows::UI::ViewManagement::{UIColorType, UISettings};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumThreadWindows, FindWindowW, GetSystemMetrics, GetWindowTextW, GetWindowRect, HTCAPTION,
-    IsWindowVisible, MessageBoxW, SendMessageW, SetForegroundWindow, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, WindowFromPoint, HWND_NOTOPMOST, HWND_TOPMOST, MB_ICONERROR, MB_OK,
-    SM_CXSMICON, SM_SHUTTINGDOWN, SPI_GETDESKWALLPAPER, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_NCLBUTTONDOWN,
+    EnumThreadWindows, FindWindowW, GetCursorPos, GetSystemMetrics, GetWindowTextW, GetWindowRect,
+    HICON, ICON_BIG, ICON_SMALL, IsWindowVisible, MessageBoxW, SendMessageW, SetForegroundWindow,
+    SetWindowPos, ShowWindow, SystemParametersInfoW, WindowFromPoint, HWND_NOTOPMOST, HWND_TOP,
+    HWND_TOPMOST, MB_ICONERROR, MB_OK, SM_CXSMICON, SM_SHUTTINGDOWN, SPI_GETDESKWALLPAPER, SW_HIDE,
+    SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_SETICON,
 };
 
 slint::include_modules!();
@@ -84,6 +86,65 @@ fn main_hwnd() -> Option<HWND> {
         None
     } else {
         Some(HWND(v as *mut c_void))
+    }
+}
+
+// ---- 标题栏手动拖拽 ----
+// 不用 WindowMoveArea / winit drag_window：它们最终走 WM_NCLBUTTONDOWN + HTCAPTION，
+// 由 DefWindowProc 进入「模态移动循环」。该循环一旦丢失鼠标抬起（WM_LBUTTONUP）或
+// 捕获被打断，整个 UI 线程就卡在那个嵌套消息循环里——表现为所有按钮点了没反应、
+// 标题栏出现 (未响应)、原生标题栏重新冒出来（WM_NCCALCSIZE 不再被处理）。
+// 改为：Slint TouchArea 只负责「按下」→ drag_start 记录光标-窗口偏移并置位 DRAGGING；
+// 一个独立工作线程轮询光标位置 + SetWindowPos 移动窗口；GetAsyncKeyState 检测到左键
+// 松开即停。全程不进入任何 DefWindowProc 模态循环，UI 线程永远可响应。
+static DRAGGING: AtomicBool = AtomicBool::new(false);
+static DRAG_OFF_X: AtomicI32 = AtomicI32::new(0);
+static DRAG_OFF_Y: AtomicI32 = AtomicI32::new(0);
+
+fn drag_start() {
+    let Some(h) = main_hwnd() else { return };
+    let mut cur = POINT::default();
+    if unsafe { GetCursorPos(&mut cur) }.is_err() {
+        return;
+    }
+    let mut wr = RECT::default();
+    if unsafe { GetWindowRect(h, &mut wr) }.is_err() {
+        return;
+    }
+    DRAG_OFF_X.store(cur.x - wr.left, Ordering::SeqCst);
+    DRAG_OFF_Y.store(cur.y - wr.top, Ordering::SeqCst);
+    DRAGGING.store(true, Ordering::SeqCst);
+}
+
+fn drag_loop() {
+    loop {
+        if DRAGGING.load(Ordering::SeqCst) {
+            // 左键还按着吗？松开即结束拖拽（不依赖鼠标消息送达，杜绝丢消息卡死）
+            let down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16) & 0x8000 != 0;
+            if !down {
+                DRAGGING.store(false, Ordering::SeqCst);
+                continue;
+            }
+            if let Some(h) = main_hwnd() {
+                let mut cur = POINT::default();
+                if unsafe { GetCursorPos(&mut cur) }.is_ok() {
+                    let x = cur.x - DRAG_OFF_X.load(Ordering::SeqCst);
+                    let y = cur.y - DRAG_OFF_Y.load(Ordering::SeqCst);
+                    let _ = unsafe {
+                        SetWindowPos(
+                            h,
+                            Some(HWND_TOP),
+                            x,
+                            y,
+                            0,
+                            0,
+                            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE,
+                        )
+                    };
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(8));
     }
 }
 
@@ -1618,6 +1679,67 @@ fn apply_material() {
     }
 }
 
+/// 窗口外观一次性设置：DWM 圆角 + 任务栏/Alt-Tab 图标（WM_SETICON）。
+/// 控制定时器认领主 HWND 时调用一次。图标源 launcher.png（exe 目录或上级
+/// launcher\），缺失则退化为状态色托盘图，保证任务栏永远有图标。
+fn setup_window_chrome(hwnd: HWND) {
+    // 圆角：DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND（显式锁定 Win11 圆角）
+    unsafe {
+        let v: i32 = DWMWCP_ROUND.0;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &v as *const i32 as *const c_void,
+            4,
+        );
+    }
+    // 图标：launcher.png → 64×64 → HICON，WM_SETICON 小/大两档
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_default();
+    let mut hicon: Option<HICON> = None;
+    for png in [exe_dir.join("launcher.png"), exe_dir.join("..\\launcher\\launcher.png")] {
+        if png.is_file() {
+            if let Ok(img) = image::open(&png) {
+                let scaled =
+                    image::imageops::resize(&img, 64, 64, image::imageops::FilterType::Lanczos3);
+                hicon = tray::make_icon(&scaled.into_raw(), 64);
+            }
+            if hicon.is_some() {
+                break;
+            }
+        }
+    }
+    if hicon.is_none() {
+        let accent = ST
+            .get()
+            .map(|st| st.accent.lock().unwrap().clone())
+            .unwrap_or_else(|| "#0078D4".to_string());
+        let rgba = render_tray_icon(&accent, None, 64);
+        hicon = tray::make_icon(&rgba, 64);
+    }
+    if let Some(h) = hicon {
+        unsafe {
+            let _ = SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(ICON_SMALL as usize)),
+                Some(LPARAM(h.0 as isize)),
+            );
+            let _ = SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(ICON_BIG as usize)),
+                Some(LPARAM(h.0 as isize)),
+            );
+        }
+        boot_log("CHROME: 圆角 + WM_SETICON 已应用");
+    } else {
+        boot_log("CHROME: 图标构建失败（圆角仍已设置）");
+    }
+}
+
 fn show_main_window(st: &St, weak: &Weak<MainWindow>) {
     *st.hidden.lock().unwrap() = false;
     if let Some(ui) = weak.upgrade() {
@@ -1762,12 +1884,17 @@ fn set_theme(st: &St, v: &str) {
     }
     .to_string();
     *st.theme_choice.lock().unwrap() = v.to_string();
-    let mut s = st.settings.lock().unwrap();
-    if let Some(obj) = s.as_object_mut() {
-        obj.insert("theme".into(), json!(v));
+    {
+        // settings 锁限定在块内：refresh_ui → build_ui_snapshot 会再次锁 settings，
+        // 同线程重入即死锁（std Mutex 不可重入）——「主题/材质按钮点了没反应 + (未响应)」
+        // 的根因就是这里跨 refresh_ui 持锁。save_settings 在锁内先落盘，再出块刷新 UI。
+        let mut s = st.settings.lock().unwrap();
+        if let Some(obj) = s.as_object_mut() {
+            obj.insert("theme".into(), json!(v));
+        }
+        let f = st.settings_file.clone();
+        save_settings(&f, &s.clone());
     }
-    let f = st.settings_file.clone();
-    save_settings(&f, &s.clone());
     refresh_ui(st);
 }
 
@@ -1781,12 +1908,15 @@ fn set_material_pref(st: &St, v: &str) {
         return;
     }
     *st.material.lock().unwrap() = stored.clone();
-    let mut s = st.settings.lock().unwrap();
-    if let Some(obj) = s.as_object_mut() {
-        obj.insert("material".into(), json!(&stored));
+    {
+        // 同 set_theme：settings 锁限定块内，避免 refresh_ui → build_ui_snapshot 重入死锁
+        let mut s = st.settings.lock().unwrap();
+        if let Some(obj) = s.as_object_mut() {
+            obj.insert("material".into(), json!(&stored));
+        }
+        let f = st.settings_file.clone();
+        save_settings(&f, &s.clone());
     }
-    let f = st.settings_file.clone();
-    save_settings(&f, &s.clone());
     if stored == "wallpaper" {
         let mut tried = st.wallpaper_tried.lock().unwrap();
         if !*tried {
@@ -2316,19 +2446,7 @@ fn main() {
             }
         });
     }
-    g.on_drag_window(|| {
-        if let Some(h) = main_hwnd() {
-            unsafe {
-                let _ = ReleaseCapture();
-                SendMessageW(
-                    h,
-                    WM_NCLBUTTONDOWN,
-                    Some(WPARAM(HTCAPTION as usize)),
-                    Some(LPARAM(0)),
-                );
-            }
-        }
-    });
+    g.on_drag_start(|| drag_start());
     {
         let st = st.clone();
         g.on_theme_picked(move |v| set_theme(&st, v.as_str()));
@@ -2423,6 +2541,7 @@ fn main() {
                 if MAIN_HWND.load(Ordering::SeqCst) == 0 {
                     if let Some(h) = find_main_hwnd() {
                         MAIN_HWND.store(h.0 as isize, Ordering::SeqCst);
+                        setup_window_chrome(h); // 圆角 + 任务栏图标，认领时一次
                     }
                 }
                 apply_material(); // 内置变更检测，材质/深浅色一改就跟上
@@ -2466,6 +2585,9 @@ fn main() {
             std::thread::sleep(Duration::from_millis(1200));
         });
     }
+
+    // ---- 标题栏拖拽轮询线程（手动 SetWindowPos，无模态循环） ----
+    std::thread::spawn(drag_loop);
 
     // 托盘常驻：必须用 until_quit —— 普通 run_event_loop 会在“最后一个窗口
     // 关闭/隐藏”时自动返回，导致收进托盘=进程退出

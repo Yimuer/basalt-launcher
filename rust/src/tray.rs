@@ -452,7 +452,7 @@ unsafe fn show_menu(hwnd: HWND, st: &Arc<St>) {
 }
 
 /// RGBA（render_tray_icon 产物）→ HICON（32bpp 顶-down DIB + 全零 AND 掩码）
-fn make_icon(rgba: &[u8], size: u32) -> Option<HICON> {
+pub(crate) fn make_icon(rgba: &[u8], size: u32) -> Option<HICON> {
     unsafe {
         let s = size as i32;
         let bi = BITMAPINFO {
