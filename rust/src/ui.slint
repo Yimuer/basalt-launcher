@@ -23,6 +23,8 @@ export global UI {
     in property <[string]> model-names: ["Qwen4-35B-A3B (1M)", "Qwen3.8-Flash-Next (262k)"];
     in-out property <int> model-index: 0;
 
+    in-out property <int> active-dd: 0;   // 哪个下拉框开着：0 无 / 1 模型 / 2 主题 / 3 材质
+
     in property <bool> can-start: true;
     in property <bool> can-stop: false;
 
@@ -144,12 +146,11 @@ export struct DropOption {
 }
 
 component Dropdown inherits Rectangle {
+    in property <int> dd-id;              // 共享弹层编号：1 模型 / 2 主题 / 3 材质
     in property <[DropOption]> options;
     in property <string> value;           // 当前选中 key
     in property <string> value-label;     // 当前选中 label
     in property <length> pref-width: 110px;
-    in property <length> win-height: 620px;
-    callback picked(string);
     height: 24px;
     min-width: root.pref-width;
 
@@ -179,48 +180,62 @@ component Dropdown inherits Rectangle {
             vertical-alignment: center;
         }
     }
+    // 开关 = 翻 UI.active-dd，弹层是 MainWindow 末尾的三个 DropOverlay（窗内共享）。
+    // 不用 PopupWindow：show_popup 把「锚元素窗口坐标 + 其父内偏移 + 绑定的 x/y」
+    // 三者叠加再夹进窗口（i-slint-core window.rs），绑 absolute-position 等于窗口
+    // 坐标被算两遍——实测弹层飞到窗口右下/右缘，离点击处很远（2026-12-08）。
     ta := TouchArea {
-        clicked => { pop.show(); }
+        clicked => { UI.active-dd = (UI.active-dd == root.dd-id ? 0 : root.dd-id); }
     }
+}
 
+// 下拉弹层（窗内共享 overlay，靠 MainWindow 末尾声明序置顶；scrim 点空白关闭）
+component DropOverlay inherits Rectangle {
+    in property <length> ax;              // 锚按钮窗口坐标 x
+    in property <length> ay;              // 锚按钮窗口坐标 y
+    in property <length> anchor-h;        // 锚按钮高
+    in property <length> anchor-w;        // 锚按钮宽（弹层同宽）
+    in property <length> win-h;           // 窗口高（翻转判定）
+    in property <length> win-w;           // 窗口宽（右缘收拢）
+    in property <[DropOption]> options;
+    in property <string> value;
+    callback picked(string);
     property <length> list-h: root.options.length * 28px + 8px;
-    pop := PopupWindow {
-        x: root.absolute-position.x;
-        y: (root.absolute-position.y + root.height + 2px + root.list-h > root.win-height)
-            ? root.absolute-position.y - root.list-h - 2px
-            : root.absolute-position.y + root.height + 2px;
-        width: root.width;
-        height: root.list-h;
+    width: root.anchor-w;
+    height: root.list-h;
+    // 与锚左缘对齐；越过窗口右缘就贴内缘
+    x: root.ax + root.width > root.win-w ? root.win-w - root.width : root.ax;
+    // 默认向下展开；底边放不下（行贴窗口底）向上翻
+    y: root.ay + root.anchor-h + 2px + root.list-h > root.win-h
+        ? root.ay - root.list-h - 2px
+        : root.ay + root.anchor-h + 2px;
 
-        Rectangle {
-            Rectangle { background: TH.popup-bg; border-radius: 4px; border-width: 1px; border-color: TH.border; }
-            VerticalLayout {
-                padding-top: 4px;
-                padding-bottom: 4px;
-                spacing: 0px;
-                for opt in root.options: item := Rectangle {
-                    height: 28px;
-                    background: itta.has-hover ? TH.hover : transparent;
-                    Text {
-                        x: 8px; width: 14px;
-                        text: root.value == opt.key ? "\u{E73E}" : "";
-                        font-family: "Segoe Fluent Icons";
-                        font-size: 10px;
-                        color: UI.accent;
-                        vertical-alignment: center;
-                    }
-                    Text {
-                        x: 26px; width: parent.width - 34px;
-                        text: opt.label;
-                        font-size: 12px;
-                        color: TH.text1;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    itta := TouchArea {
-                        clicked => { root.picked(opt.key); }
-                    }
-                }
+    Rectangle { background: TH.popup-bg; border-radius: 4px; border-width: 1px; border-color: TH.border; }
+    VerticalLayout {
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 0px;
+        for opt in root.options: item := Rectangle {
+            height: 28px;
+            background: itta.has-hover ? TH.hover : transparent;
+            Text {
+                x: 8px; width: 14px;
+                text: root.value == opt.key ? "\u{E73E}" : "";
+                font-family: "Segoe Fluent Icons";
+                font-size: 10px;
+                color: UI.accent;
+                vertical-alignment: center;
+            }
+            Text {
+                x: 26px; width: parent.width - 34px;
+                text: opt.label;
+                font-size: 12px;
+                color: TH.text1;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            itta := TouchArea {
+                clicked => { root.picked(opt.key); }
             }
         }
     }
@@ -628,17 +643,16 @@ export component MainWindow inherits Window {
                         color: TH.text3;
                         vertical-alignment: center;
                     }
-                    Dropdown {
+                    dd-model := Dropdown {
+                        dd-id: 1;
                         horizontal-stretch: 1;
                         pref-width: 180px;
-                        win-height: root.height;
                         value: UI.model-index == 0 ? "0" : "1";
                         value-label: UI.model-names[UI.model-index];
                         options: [
                             { key: "0", label: UI.model-names[0] },
                             { key: "1", label: UI.model-names[1] },
                         ];
-                        picked(k) => { UI.model-picked(k == "1" ? 1 : 0); }
                     }
                 }
             }
@@ -716,8 +730,8 @@ export component MainWindow inherits Window {
                         }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    Dropdown {
-                        win-height: root.height;
+                    dd-theme := Dropdown {
+                        dd-id: 2;
                         value: UI.theme-choice;
                         value-label: UI.theme-choice == "dark" ? "深色" : UI.theme-choice == "light" ? "浅色" : "跟随系统";
                         options: [
@@ -725,7 +739,6 @@ export component MainWindow inherits Window {
                             { key: "light", label: "浅色" },
                             { key: "system", label: "跟随系统" },
                         ];
-                        picked(k) => { UI.theme-picked(k); }
                     }
                 }
                 Rectangle { height: 9px; }
@@ -748,8 +761,8 @@ export component MainWindow inherits Window {
                         }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    Dropdown {
-                        win-height: root.height;
+                    dd-mat := Dropdown {
+                        dd-id: 3;
                         value: UI.material;
                         value-label: UI.material == "opaque" ? "实色" : UI.material == "mica" ? "Mica" : UI.material == "acrylic" ? "亚克力" : "壁纸取色";
                         options: [
@@ -758,7 +771,6 @@ export component MainWindow inherits Window {
                             { key: "acrylic", label: "亚克力" },
                             { key: "wallpaper", label: "壁纸取色" },
                         ];
-                        picked(k) => { UI.material-picked(k); }
                     }
                 }
             }
@@ -805,6 +817,64 @@ export component MainWindow inherits Window {
                 vertical-alignment: center;
             }
         }
+    }
+
+    // ---- 下拉共享层：scrim 点空白关闭 + 三个 DropOverlay。
+    //      声明序在内容之后 = 置顶绘制（Slint 无 z 属性，靠顺序）。 ----
+    Rectangle {
+        visible: UI.active-dd != 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        TouchArea { clicked => { UI.active-dd = 0; } }
+    }
+    DropOverlay {
+        visible: UI.active-dd == 1;
+        ax: dd-model.absolute-position.x;
+        ay: dd-model.absolute-position.y;
+        anchor-h: dd-model.height;
+        anchor-w: dd-model.width;
+        win-h: root.height;
+        win-w: root.width;
+        value: UI.model-index == 0 ? "0" : "1";
+        options: [
+            { key: "0", label: UI.model-names[0] },
+            { key: "1", label: UI.model-names[1] },
+        ];
+        picked(k) => { UI.model-picked(k == "1" ? 1 : 0); UI.active-dd = 0; }
+    }
+    DropOverlay {
+        visible: UI.active-dd == 2;
+        ax: dd-theme.absolute-position.x;
+        ay: dd-theme.absolute-position.y;
+        anchor-h: dd-theme.height;
+        anchor-w: dd-theme.width;
+        win-h: root.height;
+        win-w: root.width;
+        value: UI.theme-choice;
+        options: [
+            { key: "dark", label: "深色" },
+            { key: "light", label: "浅色" },
+            { key: "system", label: "跟随系统" },
+        ];
+        picked(k) => { UI.theme-picked(k); UI.active-dd = 0; }
+    }
+    DropOverlay {
+        visible: UI.active-dd == 3;
+        ax: dd-mat.absolute-position.x;
+        ay: dd-mat.absolute-position.y;
+        anchor-h: dd-mat.height;
+        anchor-w: dd-mat.width;
+        win-h: root.height;
+        win-w: root.width;
+        value: UI.material;
+        options: [
+            { key: "opaque", label: "实色" },
+            { key: "mica", label: "Mica" },
+            { key: "acrylic", label: "亚克力" },
+            { key: "wallpaper", label: "壁纸取色" },
+        ];
+        picked(k) => { UI.material-picked(k); UI.active-dd = 0; }
     }
 
     // ---- 窗口描边：1px 边框勾出窗口轮廓（与其他窗口区分度），圆角与 DWM 对齐。
