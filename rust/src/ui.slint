@@ -145,12 +145,18 @@ component Seg inherits Rectangle {
     border-color: on ? UI.accent : TH.border;
     animate background { duration: 90ms; }
 
-    Text {
-        text: root.label;
-        font-size: 12px;
-        color: on ? UI.on-accent : TH.text2;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    // 内边距给 chip 统一留白：字与字的间距 = 2×padding + 行 spacing，
+    // 选中/悬停背景不再贴字，也不靠字符串里的手写空格造间隙
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            text: root.label;
+            font-size: 12px;
+            color: on ? UI.on-accent : TH.text2;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
     ta := TouchArea {
         clicked => { root.picked-key(root.choice-key); }

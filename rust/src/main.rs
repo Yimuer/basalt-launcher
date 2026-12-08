@@ -1011,7 +1011,7 @@ fn fmt_metrics_line(m: &Value, live: &str) -> String {
             parts.push(format!("显存 {:.0}/{:.0}G", u, t));
         }
     }
-    parts.join("   ·   ")
+    parts.join(" · ")
 }
 
 fn now_epoch() -> f64 {
@@ -1416,7 +1416,7 @@ fn build_ui_snapshot(st: &St) -> Value {
         "statusIcon": status_icon,
         "iconColor": icon_color,
         "uptime": uptime,
-        "meta": meta.join("   ·   "),
+        "meta": meta.join(" · "),
         "metrics": metrics_line,
         "hint": hint,
         "hintColor": hint_c,
@@ -2113,7 +2113,7 @@ fn push_ui(weak: &Weak<MainWindow>, st: &Arc<St>) {
     }));
     let ver = s("engineVersion");
     g.set_footer(SharedString::from(format!(
-        "{}  ·  Launcher Rust 3.0",
+        "{} · Launcher Rust 3.0",
         if ver.is_empty() { "Basalt".to_string() } else { format!("Basalt {}", ver) }
     )));
 }
