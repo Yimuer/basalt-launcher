@@ -703,12 +703,22 @@ fn render_tray_icon(hex: &str, num: Option<&str>, size: u32) -> Vec<u8> {
             return px;
         }
     }
-    let barw = (s / 9).max(2);
-    let base = y1 - 2;
+    // 三根竖条在「内圈」（边框以内）居中。旧版从 x0+3 起自左向右排、固定 3px 缝：
+    // 16px 时整组超宽，最右一根压过边框戳到框外，整组还偏左。改为：柱宽和缝随图标
+    // 尺寸缩放，整组在内圈里四舍五入居中，最高柱的上下范围也在内圈垂直居中（矮柱
+    // 仍底对齐同一基线）。与 Rust / WPF 版同一套几何。
+    let iw = (x1 - x0) as f32 - 2.0 * bw;
+    let ih = (y1 - y0) as f32 - 2.0 * bw;
+    let barw = (s / 9).max(2) as f32;
+    let gap = (s / 12).max(1) as f32;
+    let group_w = 3.0 * barw + 2.0 * gap;
+    let ox = (x0 as f32 + bw + (iw - group_w) / 2.0).round();
+    let th_max = (ih * 0.62).round().max(1.0);
+    let base_y = (y0 as f32 + bw + (ih + th_max) / 2.0).round();
     for (k, frac) in [0.42f32, 0.72, 1.0].iter().enumerate() {
-        let bx = x0 + 3 + (k as i32) * (barw + 3);
-        let th = (((y1 - y0 - 2 * pad - 8) as f32) * frac).round().max(1.0) as i32;
-        fill(&mut px, bx, base - th, barw, th);
+        let th = (th_max * frac).round().max(1.0);
+        let bx = (ox + k as f32 * (barw + gap)).round();
+        fill(&mut px, bx as i32, (base_y - th).round() as i32, barw as i32, th as i32);
     }
     px
 }

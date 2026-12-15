@@ -22,8 +22,10 @@ export global UI {
 
     in property <[string]> model-names: ["Qwen4-35B-A3B (1M)", "Qwen3.8-Flash-Next (262k)"];
     in-out property <int> model-index: 0;
+    in property <[string]> engine-names: ["Basalt（官方）", "Emerald 0.5.68（N1X）"];
+    in-out property <int> engine-index: 0;
 
-    in-out property <int> active-dd: 0;   // 哪个下拉框开着：0 无 / 1 模型 / 2 主题 / 3 材质
+    in-out property <int> active-dd: 0;   // 哪个下拉框开着：0 无 / 1 模型 / 2 主题 / 3 材质 / 4 引擎
 
     in property <bool> can-start: true;
     in property <bool> can-stop: false;
@@ -60,6 +62,7 @@ export global UI {
     callback autostart-toggled(bool);
     callback launcher-autostart-toggled(bool);
     callback model-picked(int);
+    callback engine-picked(int);
 }
 
 // ---- 主题派生表（对齐 CSS [data-theme] 两套 + 材质覆盖） ----
@@ -638,6 +641,28 @@ export component MainWindow inherits Window {
                     padding-left: 26px;
                     spacing: 10px;
                     Text {
+                        text: "推理引擎";
+                        font-size: 12px;
+                        color: TH.text3;
+                        vertical-alignment: center;
+                    }
+                    dd-engine := Dropdown {
+                        dd-id: 4;
+                        horizontal-stretch: 1;
+                        pref-width: 180px;
+                        value: UI.engine-index == 0 ? "basalt" : "emerald";
+                        value-label: UI.engine-names[UI.engine-index];
+                        options: [
+                            { key: "basalt", label: UI.engine-names[0] },
+                            { key: "emerald", label: UI.engine-names[1] },
+                        ];
+                    }
+                }
+                Rectangle { height: 6px; }
+                HorizontalLayout {
+                    padding-left: 26px;
+                    spacing: 10px;
+                    Text {
                         text: "加载模型";
                         font-size: 12px;
                         color: TH.text3;
@@ -819,7 +844,7 @@ export component MainWindow inherits Window {
         }
     }
 
-    // ---- 下拉共享层：scrim 点空白关闭 + 三个 DropOverlay。
+    // ---- 下拉共享层：scrim 点空白关闭 + 四个 DropOverlay。
     //      声明序在内容之后 = 置顶绘制（Slint 无 z 属性，靠顺序）。 ----
     Rectangle {
         visible: UI.active-dd != 0;
@@ -842,6 +867,21 @@ export component MainWindow inherits Window {
             { key: "1", label: UI.model-names[1] },
         ];
         picked(k) => { UI.model-picked(k == "1" ? 1 : 0); UI.active-dd = 0; }
+    }
+    DropOverlay {
+        visible: UI.active-dd == 4;
+        ax: dd-engine.absolute-position.x;
+        ay: dd-engine.absolute-position.y;
+        anchor-h: dd-engine.height;
+        anchor-w: dd-engine.width;
+        win-h: root.height;
+        win-w: root.width;
+        value: UI.engine-index == 0 ? "basalt" : "emerald";
+        options: [
+            { key: "basalt", label: UI.engine-names[0] },
+            { key: "emerald", label: UI.engine-names[1] },
+        ];
+        picked(k) => { UI.engine-picked(k == "emerald" ? 1 : 0); UI.active-dd = 0; }
     }
     DropOverlay {
         visible: UI.active-dd == 2;

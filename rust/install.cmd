@@ -9,7 +9,10 @@ if not exist "%EXE%" (
   echo Not built yet. Run build.cmd first.
   exit /b 1
 )
+rem This tree can be checked out as <root>\rust (canonical) or as
+rem <root>\launcher\rust (this install). Pick the launcher-rust beside launch.vbs.
 set DEST=%HERE%..\launcher-rust
+if exist "%HERE%..\..\bin\config.cmd" set DEST=%HERE%..\..\launcher-rust
 if not exist "%DEST%" mkdir "%DEST%"
 copy /y "%EXE%" "%DEST%\basalt-launcher-rust.exe" >nul
 if errorlevel 1 exit /b 1

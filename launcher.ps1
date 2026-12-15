@@ -2333,13 +2333,27 @@ function New-StateTrayIcon {
                 if ($font) { $font.Dispose() }
             }
         } else {
+            # 三根竖条在「内圈」（描边以内）居中：旧版从 pad+3 起自左向右排、固定 3px
+            # 缝，16px 时最右一根压过边框戳到框外，整组还偏左。改为柱宽和缝随图标尺寸
+            # 缩放、整组居中、最高柱的范围垂直居中（矮柱仍底对齐同一基线）。与 Rust /
+            # Tauri 版同一套几何。WPF 的边框是沿圆角路径描的线（宽 penW），内圈 = 路径
+            # 各边向内收 penW/2。
+            $penW = [Math]::Max(1.5, ($w / 12.0))
+            $ix0 = $pad + $penW / 2.0
+            $iy0 = $pad + $penW / 2.0
+            $innerW = ($w - 2 * $pad) - $penW
+            $innerH = ($h - 2 * $pad) - $penW
             $barW = [Math]::Max(2.0, ($w / 9.0))
-            $base = $h - 2 * $pad - 2
+            $gapW = [Math]::Max(1.0, ($w / 12.0))
+            $groupW = 3.0 * $barW + 2.0 * $gapW
+            $ox = $ix0 + ($innerW - $groupW) / 2.0
+            $thMax = [Math]::Max(1.0, [Math]::Round($innerH * 0.62, [MidpointRounding]::AwayFromZero))
+            $baseY = [Math]::Round($iy0 + ($innerH + $thMax) / 2.0, [MidpointRounding]::AwayFromZero)
             $k = 0
             foreach ($frac in @(0.42, 0.72, 1.0)) {
-                $x0 = $pad + 3 + ($k * ($barW + 3))
-                $top = $base - [int][Math]::Round((($h - 4 * $pad - 8) * $frac))
-                $g.FillRectangle($brush, [single]$x0, [single]$top, [single]$barW, [single]($base - $top))
+                $xF = [Math]::Round($ox + $k * ($barW + $gapW), [MidpointRounding]::AwayFromZero)
+                $th = [Math]::Max(1.0, [Math]::Round($thMax * $frac, [MidpointRounding]::AwayFromZero))
+                $g.FillRectangle($brush, [single]$xF, [single]($baseY - $th), [single]$barW, [single]$th)
                 $k++
             }
         }

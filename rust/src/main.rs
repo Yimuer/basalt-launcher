@@ -552,7 +552,35 @@ fn read_basalt_config(path: &Path) -> HashMap<String, String> {
             map.insert("MODEL_SELECT".into(), sel);
         }
     }
+    // Engine selection lives beside model-select.txt. config.cmd reads it at
+    // run time; the parser cannot evaluate the "if" that validates it, so read
+    // the chosen profile here as well and merge it over the default call.
+    if let Some(sel) = path
+        .parent()
+        .map(|d| d.join("engine-select.txt"))
+        .filter(|f| f.exists())
+        .and_then(|f| fs::read_to_string(f).ok())
+    {
+        let sel = sel.trim().to_ascii_lowercase();
+        if sel == "basalt" || sel == "emerald" {
+            map.insert("ENGINE_SELECT".into(), sel.clone());
+            let engine_cmd = path
+                .parent()
+                .and_then(|p| p.parent())
+                .map(|r| r.join("bin\\engines").join(format!("{}.cmd", sel)));
+            if let Some(engine_cmd) = engine_cmd.filter(|p| p.is_file()) {
+                if let Ok(bytes) = fs::read(&engine_cmd) {
+                    if bytes.len() <= 1_000_000 {
+                        let text = String::from_utf8_lossy(&bytes).to_string();
+                        let _ = parse_set_lines(&text, &mut map);
+                    }
+                }
+            }
+        }
+    }
     expand_map_pass(&mut map);
+    map.entry("ENGINE_NAME".to_string())
+        .or_insert_with(|| "Basalt".to_string());
     map.entry("BASALT_ROOT".to_string())
         .or_insert_with(|| {
             path.parent()
@@ -561,6 +589,55 @@ fn read_basalt_config(path: &Path) -> HashMap<String, String> {
                 .unwrap_or_default()
         });
     map
+}
+
+fn engine_version_of(root: &Path, exe: &str) -> String {
+    if exe.is_empty() || !Path::new(exe).exists() {
+        return String::new();
+    }
+    let mut cmd = Command::new(exe);
+    cmd.arg("--version");
+    let mut paths: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = Path::new(exe).parent() {
+        paths.push(dir.to_path_buf());
+    }
+    paths.push(root.join("cuda\\bin"));
+    paths.push(root.join("cuda\\bin\\arm64"));
+    if let Some(old) = std::env::var_os("PATH") {
+        paths.extend(std::env::split_paths(&old));
+    }
+    if let Ok(joined) = std::env::join_paths(paths) {
+        cmd.env("PATH", joined);
+    }
+    match cmd.quiet() {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .trim_start_matches('v')
+            .to_string(),
+        _ => String::new(),
+    }
+}
+
+fn engine_label(name: &str, build: &str, version: &str) -> String {
+    let name = if name.trim().is_empty() {
+        "Basalt"
+    } else {
+        name.trim()
+    };
+    if !build.trim().is_empty() {
+        format!("{} {}", name, build.trim())
+    } else if !version.trim().is_empty() {
+        format!("{} v{}", name, version.trim())
+    } else {
+        name.to_string()
+    }
+}
+
+fn refresh_engine_version(st: &St) {
+    let exe = cfg_get(st, "BASALT_EXE", "");
+    let ver = engine_version_of(&st.root, &exe);
+    *st.engine_version.lock().unwrap() = ver;
+    refresh_ui(st);
 }
 
 // ------------------------------------------------------------------- 设置 --
@@ -772,12 +849,22 @@ pub(crate) fn render_tray_icon(hex: &str, num: Option<&str>, size: u32) -> Vec<u
             return px;
         }
     }
-    let barw = (s / 9).max(2);
-    let base = y1 - 2;
+    // 三根竖条在「内圈」（边框以内）居中。旧版从 x0+3 起自左向右排、固定 3px 缝：
+    // 16px 时整组超宽，最右一根压过边框戳到框外，整组还偏左。改为：柱宽和缝随图标
+    // 尺寸缩放，整组在内圈里四舍五入居中，最高柱的上下范围也在内圈垂直居中（矮柱
+    // 仍底对齐同一基线）。与 Tauri / WPF 版同一套几何。
+    let iw = (x1 - x0) as f32 - 2.0 * bw;
+    let ih = (y1 - y0) as f32 - 2.0 * bw;
+    let barw = (s / 9).max(2) as f32;
+    let gap = (s / 12).max(1) as f32;
+    let group_w = 3.0 * barw + 2.0 * gap;
+    let ox = (x0 as f32 + bw + (iw - group_w) / 2.0).round();
+    let th_max = (ih * 0.62).round().max(1.0);
+    let base_y = (y0 as f32 + bw + (ih + th_max) / 2.0).round();
     for (k, frac) in [0.42f32, 0.72, 1.0].iter().enumerate() {
-        let bx = x0 + 3 + (k as i32) * (barw + 3);
-        let th = (((y1 - y0 - 2 * pad - 8) as f32) * frac).round().max(1.0) as i32;
-        fill(&mut px, bx, base - th, barw, th);
+        let th = (th_max * frac).round().max(1.0);
+        let bx = (ox + k as f32 * (barw + gap)).round();
+        fill(&mut px, bx as i32, (base_y - th).round() as i32, barw as i32, th as i32);
     }
     px
 }
@@ -1408,6 +1495,9 @@ fn build_ui_snapshot(st: &St) -> Value {
             .unwrap_or_else(|| "qwen4-35b-a3b".into())
     };
 
+    let engine_id = cfg_get(st, "ENGINE_SELECT", "basalt");
+    let engine_name = cfg_get(st, "ENGINE_NAME", "Basalt");
+    let engine_build = cfg_get(st, "ENGINE_BUILD", "");
     let settings = st.settings.lock().unwrap().clone();
     let busy = state == "stopping";
     json!({
@@ -1422,6 +1512,9 @@ fn build_ui_snapshot(st: &St) -> Value {
         "hintColor": hint_c,
         "modelName": model_name,
         "selectedModel": *st.sel_model.lock().unwrap(),
+        "selectedEngine": engine_id,
+        "engineName": engine_name,
+        "engineBuild": engine_build,
         "canStart": (state == "stopped" || state == "error") && !busy,
         "canStop": matches!(state.as_str(), "running" | "loading" | "starting" | "error") && !busy,
         "autostart": autostart_info(st, "BasaltLocalAI"),
@@ -1604,10 +1697,20 @@ fn tick(st: &St) {
 
     tray::refresh_visual();
 
-    if let Some((_, _, until)) = st.toast.lock().unwrap().as_ref() {
-        if now_epoch() >= *until {
-            *st.toast.lock().unwrap() = None;
+    // 过期清理：if-let 的 scrutinee 守卫会活到块尾（借用 until 需要），
+    // 块内再 lock 同一把 toast 锁 = 同线程重入死锁（std Mutex 不可重入）。
+    // 2026-12-08「点主题切深色整个 UI 卡死」根因：toast 过期后 tick 工作线程
+    // 在这里抱着 toast 锁自死锁，UI 线程 build_ui_snapshot 锁同一把 → 全卡。
+    // 改成「块内只判断、出块再清」。
+    let toast_expired = {
+        let t = st.toast.lock().unwrap();
+        match t.as_ref() {
+            Some((_, _, until)) => now_epoch() >= *until,
+            None => false,
         }
+    };
+    if toast_expired {
+        *st.toast.lock().unwrap() = None;
     }
 
     refresh_ui(st);
@@ -1858,9 +1961,14 @@ fn set_model(st: &St, selection: &str) {
     if selection != "qwen4" && selection != "flash-next" {
         return;
     }
+    if selection == "flash-next" && cfg_get(st, "ENGINE_SELECT", "basalt") == "emerald" {
+        toast(st, "Emerald 只支持 Qwen4 破甲包；先切回 Basalt 引擎", "warn");
+        return;
+    }
     *st.sel_model.lock().unwrap() = selection.to_string();
     let _ = fs::write(st.root.join("bin\\model-select.txt"), selection);
     reload_cfg(st);
+    refresh_engine_version(st);
     let model_name = {
         let c = st.cfg.lock().unwrap();
         c.get("MODEL_NAME").cloned().unwrap_or_else(|| selection.to_string())
@@ -1872,6 +1980,45 @@ fn set_model(st: &St, selection: &str) {
         toast(st, &format!("已切换到 {}，正在重启服务…", model_name), "info");
     } else {
         toast(st, &format!("已选择 {}，点击启动服务生效", model_name), "info");
+    }
+    refresh_ui(st);
+}
+
+fn set_engine(st: &St, selection: &str) {
+    if selection != "basalt" && selection != "emerald" {
+        return;
+    }
+    if cfg_get(st, "ENGINE_SELECT", "basalt") == selection {
+        return;
+    }
+    if selection == "emerald" {
+        if *st.sel_model.lock().unwrap() == "flash-next" {
+            toast(st, "Emerald 只支持 Qwen4 破甲包；先把模型切到 Qwen4", "warn");
+            return;
+        }
+        if !st.root.join("emerald-0.5.68\\bin\\basalt.exe").exists() {
+            toast(st, "Emerald 未安装：emerald-0.5.68\\bin\\basalt.exe", "error");
+            return;
+        }
+    }
+    if fs::write(st.root.join("bin\\engine-select.txt"), selection).is_err() {
+        toast(st, "写入引擎选择失败，检查 Program Files 权限", "error");
+        return;
+    }
+    reload_cfg(st);
+    refresh_engine_version(st);
+    let engine = engine_label(
+        &cfg_get(st, "ENGINE_NAME", "Basalt"),
+        &cfg_get(st, "ENGINE_BUILD", ""),
+        &st.engine_version.lock().unwrap().clone(),
+    );
+    let state = st.state.lock().unwrap().clone();
+    if ["running", "loading", "starting"].contains(&state.as_str()) {
+        *st.pending_start.lock().unwrap() = true;
+        stop_service(st);
+        toast(st, &format!("已切换到 {}，正在重启服务…", engine), "info");
+    } else {
+        toast(st, &format!("已切换到 {}，点击启动服务生效", engine), "info");
     }
     refresh_ui(st);
 }
@@ -2046,8 +2193,10 @@ fn push_ui(weak: &Weak<MainWindow>, st: &Arc<St>) {
     g.set_material(SharedString::from(s("material")));
 
     let mn = s("modelName");
+    let engine = engine_label(&s("engineName"), &s("engineBuild"), &s("engineVersion"));
     g.set_subtitle(SharedString::from(format!(
-        "Basalt 引擎 · 模型 {} · OpenAI 兼容接口",
+        "{} · 模型 {} · OpenAI 兼容接口",
+        engine,
         if mn.is_empty() { "—".to_string() } else { mn }
     )));
     g.set_status_icon(SharedString::from(s("statusIcon")));
@@ -2070,6 +2219,7 @@ fn push_ui(weak: &Weak<MainWindow>, st: &Arc<St>) {
     g.set_can_start(b("canStart"));
     g.set_can_stop(b("canStop"));
     g.set_model_index(if s("selectedModel") == "flash-next" { 1 } else { 0 });
+    g.set_engine_index(if s("selectedEngine") == "emerald" { 1 } else { 0 });
 
     let auto = u.get("autostart").cloned().unwrap_or(json!({}));
     let a_on = auto.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -2111,11 +2261,8 @@ fn push_ui(weak: &Weak<MainWindow>, st: &Arc<St>) {
     } else {
         "关闭窗口不会停止服务"
     }));
-    let ver = s("engineVersion");
-    g.set_footer(SharedString::from(format!(
-        "{} · Launcher Rust 3.0",
-        if ver.is_empty() { "Basalt".to_string() } else { format!("Basalt {}", ver) }
-    )));
+    let label = engine_label(&s("engineName"), &s("engineBuild"), &s("engineVersion"));
+    g.set_footer(SharedString::from(format!("{} · Launcher Rust 3.0", label)));
 }
 
 // ------------------------------------------------------------- 找自己的 HWND --
@@ -2370,30 +2517,7 @@ fn main() {
 
     {
         let st2 = st.clone();
-        std::thread::spawn(move || {
-            let exe = {
-                let c = st2.cfg.lock().unwrap();
-                c.get("BASALT_EXE").cloned().unwrap_or_default()
-            };
-            let mut ver = String::new();
-            if !exe.is_empty() && Path::new(&exe).exists() {
-                if let Ok(out) = Command::new("powershell.exe")
-                    .args([
-                        "-NoProfile",
-                        "-Command",
-                        &format!("(Get-Item -LiteralPath '{}').VersionInfo.FileVersion", exe),
-                    ])
-                    .quiet()
-                {
-                    ver = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                }
-            }
-            if ver.is_empty() {
-                ver = "0.4.1".into();
-            }
-            *st2.engine_version.lock().unwrap() = ver;
-            refresh_ui(&st2);
-        });
+        std::thread::spawn(move || refresh_engine_version(&st2));
     }
 
     // ---- Slint 窗口 ----
@@ -2412,6 +2536,13 @@ fn main() {
         SharedString::from("Qwen3.8-Flash-Next (262k)"),
     ])));
     ui.global::<UI>().set_model_names(names);
+
+    // 引擎下拉：官方 Basalt 与 Emerald N1X 分支，选择写入 bin\engine-select.txt
+    let engine_names: ModelRc<SharedString> = ModelRc::from(std::rc::Rc::new(VecModel::from(vec![
+        SharedString::from("Basalt（官方）"),
+        SharedString::from("Emerald 0.5.68（N1X）"),
+    ])));
+    ui.global::<UI>().set_engine_names(engine_names);
 
     // ---- 回调（global UI） ----
     let g = ui.global::<UI>();
@@ -2475,6 +2606,10 @@ fn main() {
     {
         let st = st.clone();
         g.on_model_picked(move |i| set_model(&st, if i == 1 { "flash-next" } else { "qwen4" }));
+    }
+    {
+        let st = st.clone();
+        g.on_engine_picked(move |i| set_engine(&st, if i == 1 { "emerald" } else { "basalt" }));
     }
 
     // ---- 关窗请求（Alt+F4 / 系统） ----

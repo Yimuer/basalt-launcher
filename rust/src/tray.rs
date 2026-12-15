@@ -238,12 +238,15 @@ fn base_nid(hwnd: HWND, flags: NOTIFY_ICON_DATA_FLAGS, icon: Option<HICON>, tip:
 fn refresh_now(hwnd: HWND, st: &Arc<St>) {
     let hex = tray_color_hex(st);
     let num = tray_number(st);
-    let key = format!("{}|{}", hex, num.clone().unwrap_or_default());
+    // 尺寸也进 key：改系统缩放后 SM_CXSMICON 会变（100/125/150/200% → 16/20/24/32），
+    // 否则旧 key 命中直接 return，托盘留着旧尺寸的位图被 DWM 拉伸。进了 key 之后
+    // 下一个 tick（~900ms）就按新尺寸重绘，不用等状态变化或重启启动器。
+    let size = tray_icon_size();
+    let key = format!("{}|{}|{}", hex, num.clone().unwrap_or_default(), size);
     if key == *st.tray_icon_key.lock().unwrap() {
         return;
     }
     *st.tray_icon_key.lock().unwrap() = key;
-    let size = tray_icon_size();
     let rgba = render_tray_icon(&hex, num.as_deref(), size);
     let hicon = match make_icon(&rgba, size) {
         Some(h) => h,
@@ -259,7 +262,10 @@ fn refresh_now(hwnd: HWND, st: &Arc<St>) {
         // 悬停文字 63 字符上限，从尾部（温度）往上丢（同 WPF/Tauri）
         let state = st.state.lock().unwrap().clone();
         let mut parts = vec![format!("Basalt 启动器 · 服务{}", state_label(&state))];
-        if let Some(m) = st.metrics.lock().unwrap().clone() {
+        // 先出锁再进块：if-let 的守卫活到块尾，块尾还有 Shell_NotifyIconW，
+        // 别让它抱着 metrics 锁等 explorer
+        let metrics_snap = st.metrics.lock().unwrap().clone();
+        if let Some(m) = metrics_snap {
             let live = st.live_state.lock().unwrap().clone();
             parts.push(crate::live_label(&live).to_string());
             let mut rate = Vec::new();
