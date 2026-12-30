@@ -1996,8 +1996,8 @@ fn set_engine(st: &St, selection: &str) {
             toast(st, "Emerald 只支持 Qwen4 破甲包；先把模型切到 Qwen4", "warn");
             return;
         }
-        if !st.root.join("emerald-0.5.68\\bin\\basalt.exe").exists() {
-            toast(st, "Emerald 未安装：emerald-0.5.68\\bin\\basalt.exe", "error");
+        if !st.root.join("emerald-1.3.0\\bin\\basalt.exe").exists() {
+            toast(st, "Emerald 未安装：emerald-1.3.0\\bin\\basalt.exe", "error");
             return;
         }
     }
@@ -2540,7 +2540,7 @@ fn main() {
     // 引擎下拉：官方 Basalt 与 Emerald N1X 分支，选择写入 bin\engine-select.txt
     let engine_names: ModelRc<SharedString> = ModelRc::from(std::rc::Rc::new(VecModel::from(vec![
         SharedString::from("Basalt（官方）"),
-        SharedString::from("Emerald 0.5.68（N1X）"),
+        SharedString::from("Emerald 1.3.0（N1X）"),
     ])));
     ui.global::<UI>().set_engine_names(engine_names);
 
